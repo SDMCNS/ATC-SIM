@@ -462,13 +462,52 @@ def generate_scenario(req: ScenarioRequest) -> Tuple[AirspaceEnvironment, List[S
         if len(digits) == 3 and digits[1] != digits[2]:
             selected[1].callsign = f"{prefix}{digits[0]}{digits[2]}{digits[1]}"
 
-    # Stagger spawn times across the scenario window (first 2 at t=0)
-    duration_sec = preset["duration_min"] * 60
+    # Pre-populate shift handover at t=0:
+    # - First up to 4 aircraft are already inside the sector (CONTROLLED):
+    #   some needing immediate attention (climbing/descending or off-track), others on course.
+    # - Next 2 are INBOUND at the boundary.
+    # - Remaining aircraft are staggered across the configured session duration.
+    duration_sec = max(300, req.duration_min * 60)
+    prepop_controlled = min(4, max(0, len(selected) - 2))
+    prepop_inbound = min(2, len(selected) - prepop_controlled)
+
     for idx, ac in enumerate(selected):
-        if idx < 2:
+        if idx < prepop_controlled:
             ac.spawn_time_sec = 0.0
+            ac.control_state = ControlState.CONTROLLED
+            ac.enter_time_sec = 0.0
+            # Advance aircraft 20-45% into the sector along entry -> exit
+            frac = 0.22 + 0.08 * idx
+            dist_total = haversine_nm(ac.lat, ac.lon, ac.exit_lat, ac.exit_lon)
+            brg = initial_bearing_deg(ac.lat, ac.lon, ac.exit_lat, ac.exit_lon)
+            nlat, nlon = destination_point(ac.lat, ac.lon, brg, dist_total * frac)
+            if not _in_active_sua(nlat, nlon, ac.fl, sua_polys):
+                ac.lat, ac.lon = nlat, nlon
+                ac.heading_deg = brg
+            # Mark half as needing immediate attention, half on course
+            if idx % 2 == 0 and abs(ac.fl - ac.exit_fl) < 10:
+                # Give a realistic vertical or heading offset needing controller attention
+                ac.cleared_fl = max(active_sec.min_fl, min(active_sec.max_fl, int(ac.exit_fl) - 20))
+                ac.handover_status = "ATTENTION"
+            elif abs(ac.fl - ac.exit_fl) >= 15:
+                ac.handover_status = "ATTENTION"
+            else:
+                ac.handover_status = "ON_COURSE"
+            if ac.fpl is not None:
+                ac.fpl.copn_actual = ac.entry_fix
+                ac.fpl.copn_fl_actual = int(round(ac.fl))
+                ac.fpl.assigned_fl = ac.cleared_fl
+                ac.fpl.actual_fl = int(round(ac.fl))
+        elif idx < prepop_controlled + prepop_inbound:
+            ac.spawn_time_sec = 0.0
+            ac.control_state = ControlState.INBOUND
+            ac.handover_status = "INBOUND"
         else:
-            ac.spawn_time_sec = float(round((idx - 1) * (duration_sec * 0.72 / max(1, len(selected) - 1))))
+            rem_idx = idx - (prepop_controlled + prepop_inbound)
+            rem_total = max(1, len(selected) - (prepop_controlled + prepop_inbound))
+            ac.spawn_time_sec = float(round((rem_idx + 1) * (duration_sec * 0.68 / rem_total)))
+            ac.control_state = ControlState.INBOUND
+            ac.handover_status = "INBOUND"
 
     selected.sort(key=lambda a: a.spawn_time_sec)
     return env, selected, realism

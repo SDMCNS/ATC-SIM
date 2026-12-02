@@ -59,6 +59,12 @@ export const DebriefModal: React.FC<Props> = ({
             Readbacks Caught: {score.readback_errors_caught}/{score.readback_errors_total}
           </div>
           <div>Missed RB Penalty: -{score.missed_readback_penalties}</div>
+          <div className={score.separation_lost_count > 0 ? "text-red-400 font-bold" : ""}>
+            Separation Lost: {score.separation_lost_count}
+          </div>
+          <div className={score.separation_lost_penalties > 0 ? "text-red-400 font-bold" : ""}>
+            Sep Lost Penalty: -{score.separation_lost_penalties}
+          </div>
         </div>
 
         <button

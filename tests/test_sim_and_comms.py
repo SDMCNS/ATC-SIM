@@ -89,6 +89,7 @@ def test_cpdlc_vs_voice_and_readback_error_missed():
     assert len(eng.comms.readback_queue) == 1
 
     # Let readback window expire without catching it
+    eng.paused = False
     for _ in range(25):
         eng.step(1.0)
     assert eng.score.missed_readback_penalties > 0
@@ -110,15 +111,20 @@ def test_readback_error_caught_in_time():
     assert eng.score.missed_readback_penalties == 0
 
 
-def test_loss_of_separation_triggers_game_over():
+def test_loss_of_separation_deducts_points_and_flags_separation_lost():
     env = _make_test_env()
     ac1 = _make_ac("F1", "BAW101", 52.0, 1.50, 320.0, 90.0)
     ac2 = _make_ac("F2", "DLH202", 52.0, 1.53, 320.0, 270.0)  # ~1.1 NM apart, same FL
     eng = SimEngine(env, [ac1, ac2], RealismOptions(tier=1), seed=1)
+    assert eng.paused is True  # Starts paused for shift handover
+    eng.paused = False
 
     eng.step(1.0)
-    assert eng.game_over is True
-    assert "LOSS OF SEPARATION" in (eng.game_over_reason or "")
+    assert eng.game_over is False
+    snap = eng.snapshot()
+    assert snap.separation_lost is True
+    assert snap.score.separation_lost_count == 1
+    assert snap.score.separation_lost_penalties == 500
 
 
 def test_mtcd_5_minute_lookahead():
@@ -127,6 +133,7 @@ def test_mtcd_5_minute_lookahead():
     ac1 = _make_ac("F1", "BAW101", 52.0, 1.00, 320.0, 90.0)
     ac2 = _make_ac("F2", "DLH202", 52.0, 2.08, 320.0, 270.0)
     eng = SimEngine(env, [ac1, ac2], RealismOptions(tier=1), seed=1)
+    eng.paused = False
 
     eng.step(1.0)
     assert eng.game_over is False
@@ -142,6 +149,7 @@ def test_no_false_conflict_when_climbing_to_safe_cleared_fl():
     ac1.vs_fpm = 1800.0
     ac2 = _make_ac("F2", "DLH202", 52.0, 1.40, 350.0, 270.0)
     eng = SimEngine(env, [ac1, ac2], RealismOptions(tier=1), seed=1)
+    eng.paused = False
 
     eng.step(1.0)
     assert eng.game_over is False
@@ -154,6 +162,7 @@ def test_mtcd_ten_percent_buffer():
     ac1 = _make_ac("F1", "BAW101", 52.000, 1.00, 320.0, 90.0)
     ac2 = _make_ac("F2", "DLH202", 52.087, 1.40, 330.5, 270.0)
     eng = SimEngine(env, [ac1, ac2], RealismOptions(tier=1), seed=1)
+    eng.paused = False
 
     eng.step(1.0)
     assert eng.game_over is False

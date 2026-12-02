@@ -115,6 +115,7 @@ class ScenarioRequest(BaseModel):
     fir_id: str = "EGTTFIR"
     sector_id: Optional[str] = None
     tier: int = 1
+    duration_min: int = 20
     seed: Optional[int] = None
     realism: Optional[RealismOptions] = None
 
@@ -244,6 +245,7 @@ class SimAircraft(BaseModel):
 
     # Sector & Handoff metadata
     control_state: ControlState = ControlState.INBOUND
+    handover_status: str = "INBOUND"  # "ATTENTION" | "ON_COURSE" | "INBOUND"
     entry_mode: EntryExitMode = EntryExitMode.HORIZONTAL
     exit_mode: EntryExitMode = EntryExitMode.HORIZONTAL
     from_sector: str = "EXT"
@@ -289,6 +291,8 @@ class ScoreBreakdown(BaseModel):
     late_accept_penalties: int = 0
     off_profile_penalties: int = 0
     missed_readback_penalties: int = 0
+    separation_lost_penalties: int = 0
+    separation_lost_count: int = 0
     player_total_nm: float = 0.0
     actual_benchmark_nm: float = 0.0
     planned_benchmark_nm: float = 0.0
@@ -302,10 +306,12 @@ class ScoreBreakdown(BaseModel):
 
 class SimStateSnapshot(BaseModel):
     sim_time_sec: float
+    duration_sec: float = 1200.0
     paused: bool
     speed_multiplier: int
     game_over: bool
     game_over_reason: Optional[str] = None
+    separation_lost: bool = False
     scenario_complete: bool = False
     voice_busy_until: float = 0.0
     wind_dir_deg: float = 270.0

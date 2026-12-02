@@ -13,7 +13,7 @@ import {
 import { CommsConsole } from "./components/CommsConsole";
 import { DebriefModal } from "./components/DebriefModal";
 import { FlightStrips } from "./components/FlightStrips";
-import { FplModal } from "./components/FplModal";
+import { FplPane } from "./components/FplPane";
 import { LegendModal } from "./components/LegendModal";
 import { RadarScope } from "./components/RadarScope";
 import { SetupModal } from "./components/SetupModal";
@@ -53,7 +53,6 @@ export function App() {
   const [contrastScheme, setContrastScheme] = useState<ContrastScheme>("normal");
   const [textSize, setTextSize] = useState<TextSize>("md");
   const [hoveredRequest, setHoveredRequest] = useState<PilotRequest | null>(null);
-  const [fplFlightId, setFplFlightId] = useState<string | null>(null);
   const [voiceRtEnabled, setVoiceRtEnabled] = useState(false);
   const [expertVoiceMode, setExpertVoiceMode] = useState(false);
   const [listeningFlightId, setListeningFlightId] = useState<string | null>(null);
@@ -116,6 +115,7 @@ export function App() {
     fir_id: string;
     sector_id: string;
     tier: number;
+    duration_min: number;
     seed?: number;
     realism: RealismOptions;
   }) => {
@@ -236,11 +236,6 @@ export function App() {
 
       <LegendModal open={legendOpen} onClose={() => setLegendOpen(false)} />
 
-      <FplModal
-        aircraft={snapshot?.aircraft.find((a) => a.flight_id === fplFlightId) || null}
-        onClose={() => setFplFlightId(null)}
-      />
-
       {snapshot && (
         <DebriefModal
           gameOver={snapshot.game_over}
@@ -266,7 +261,8 @@ export function App() {
           )}
           {snapshot && (
             <span className="text-slate-400">
-              T+{formatTime(snapshot.sim_time_sec)} • Wind {Math.round(snapshot.wind_dir_deg)}°/{Math.round(snapshot.wind_speed_kts)}kt
+              T+{formatTime(snapshot.sim_time_sec)} / {formatTime(snapshot.duration_sec)} • Wind{" "}
+              {Math.round(snapshot.wind_dir_deg)}°/{Math.round(snapshot.wind_speed_kts)}kt
             </span>
           )}
         </div>
@@ -367,6 +363,17 @@ export function App() {
         {/* Time & Score */}
         {snapshot && (
           <div className="flex items-center gap-3">
+            {(snapshot.separation_lost || snapshot.score.separation_lost_count > 0) && (
+              <span
+                className={`px-2 py-0.5 rounded font-bold flex items-center gap-1 ${
+                  snapshot.separation_lost
+                    ? "bg-red-600 text-white animate-pulse"
+                    : "bg-red-950 text-red-300 border border-red-500/60"
+                }`}
+              >
+                <AlertTriangle className="w-3 h-3" /> SEPARATION LOST ({snapshot.score.separation_lost_count})
+              </span>
+            )}
             {snapshot.conflicts.filter((c) => c.severity === "STCA" || c.severity === "VIOLATION").length > 0 && (
               <span className="px-2 py-0.5 rounded bg-red-600 text-white font-bold flex items-center gap-1 animate-pulse">
                 <AlertTriangle className="w-3 h-3" />{" "}
@@ -446,7 +453,6 @@ export function App() {
                 onSelectFlight={setSelectedFlightId}
                 onAccept={(fid) => postAction(`/api/sim/${sessionId}/accept/${fid}`)}
                 onHandoff={(fid) => postAction(`/api/sim/${sessionId}/handoff/${fid}`)}
-                onViewFpl={(fid) => setFplFlightId(fid)}
                 voiceRtEnabled={voiceRtEnabled}
                 listeningFlightId={listeningFlightId}
                 onPttClick={handlePttClick}
@@ -468,6 +474,17 @@ export function App() {
 
           {/* Center: Radar Scope */}
           <section className="col-span-6 relative overflow-hidden">
+            {snapshot.paused && snapshot.sim_time_sec === 0 && (
+              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 px-3 py-1.5 rounded bg-sky-950/95 border border-sky-400 text-sky-100 text-xs font-bold shadow-lg flex items-center gap-2">
+                <span>SHIFT HANDOVER (PAUSED) — Purple: Needs Attention • Green: On Course • Amber: Inbound</span>
+                <button
+                  onClick={() => postAction(`/api/sim/${sessionId}/control`, { paused: false })}
+                  className="px-2 py-0.5 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold"
+                >
+                  START
+                </button>
+              </div>
+            )}
             {pttToast && (
               <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 px-3 py-1.5 rounded bg-purple-950/90 border border-purple-400 text-purple-100 text-xs font-bold shadow-lg">
                 {pttToast}
@@ -531,9 +548,11 @@ export function App() {
             />
           </section>
 
-          {/* Right: CPDLC / Voice Comms Console */}
-          <aside className="col-span-3 bg-[#080d16] border-l border-slate-800 p-2 overflow-hidden">
-            <CommsConsole
+          {/* Right: Docked FPL Pane + CPDLC / Voice Comms Console */}
+          <aside className="col-span-3 bg-[#080d16] border-l border-slate-800 p-2 flex flex-col gap-2 overflow-hidden">
+            <FplPane aircraft={selectedAc} />
+            <div className="flex-1 overflow-hidden">
+              <CommsConsole
               selectedAc={selectedAc}
               simTimeSec={snapshot.sim_time_sec}
               voiceBusyUntil={snapshot.voice_busy_until}
@@ -561,6 +580,7 @@ export function App() {
               onHoverRequest={setHoveredRequest}
               expertVoiceMode={voiceRtEnabled && expertVoiceMode}
             />
+            </div>
           </aside>
         </main>
       )}

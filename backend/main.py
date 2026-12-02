@@ -68,7 +68,7 @@ def get_tiers():
 def start_scenario(req: ScenarioRequest):
     env, aircraft, realism = generate_scenario(req)
     session_id = str(uuid.uuid4())[:8]
-    engine = SimEngine(env, aircraft, realism, seed=req.seed)
+    engine = SimEngine(env, aircraft, realism, duration_min=req.duration_min, seed=req.seed)
     SESSIONS[session_id] = engine
     return {
         "session_id": session_id,

@@ -422,6 +422,11 @@ export const RadarScope: React.FC<Props> = ({
       const isMtcd = conflictIds.has(ac.flight_id);
 
       let color = pal.controlled;
+      if (ac.control_state === "CONTROLLED" && simTimeSec < 90 && ac.handover_status === "ATTENTION") {
+        color = "#e879f9"; // Fuchsia: Needs Immediate Attention at Handover
+      } else if (ac.control_state === "CONTROLLED" && simTimeSec < 90 && ac.handover_status === "ON_COURSE") {
+        color = "#34d399"; // Emerald: Already On Course at Handover
+      }
       if (ac.control_state === "INBOUND") color = pal.inbound;
       if (ac.control_state === "OUTBOUND" || ac.control_state === "EXITED") color = pal.outbound;
       if (isMtcd) color = pal.mtcd;

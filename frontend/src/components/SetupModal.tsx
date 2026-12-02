@@ -14,6 +14,7 @@ interface Props {
     fir_id: string;
     sector_id: string;
     tier: number;
+    duration_min: number;
     seed?: number;
     realism: RealismOptions;
   }) => void;
@@ -85,6 +86,7 @@ export const SetupModal: React.FC<Props> = ({ onStart, loading }) => {
   const [sectors, setSectors] = useState<Sector3D[]>([]);
   const [sectorId, setSectorId] = useState("");
   const [tier, setTier] = useState(1);
+  const [durationMin, setDurationMin] = useState(20);
   const [seed, setSeed] = useState("");
   const [realism, setRealism] = useState<RealismOptions>(DEFAULT_REALISM_BY_TIER[1]);
 
@@ -267,16 +269,32 @@ export const SetupModal: React.FC<Props> = ({ onStart, loading }) => {
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-4 pt-2 border-t border-slate-800">
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-slate-400">Seed (optional):</span>
-            <input
-              type="number"
-              placeholder="Random"
-              value={seed}
-              onChange={(e) => setSeed(e.target.value)}
-              className="w-28 bg-[#060a10] border border-slate-700 rounded px-2 py-1 text-slate-100"
-            />
+        <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-800">
+          <div className="flex items-center gap-4 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="text-slate-400">Session Length:</span>
+              <select
+                value={durationMin}
+                onChange={(e) => setDurationMin(Number(e.target.value))}
+                className="bg-[#060a10] border border-slate-700 rounded px-2 py-1 text-slate-100"
+              >
+                {[10, 15, 20, 30, 45].map((m) => (
+                  <option key={m} value={m}>
+                    {m} min
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-slate-400">Seed:</span>
+              <input
+                type="number"
+                placeholder="Random"
+                value={seed}
+                onChange={(e) => setSeed(e.target.value)}
+                className="w-24 bg-[#060a10] border border-slate-700 rounded px-2 py-1 text-slate-100"
+              />
+            </div>
           </div>
 
           <button
@@ -287,6 +305,7 @@ export const SetupModal: React.FC<Props> = ({ onStart, loading }) => {
                 fir_id: firId,
                 sector_id: sectorId,
                 tier,
+                duration_min: durationMin,
                 seed: seed ? Number(seed) : undefined,
                 realism,
               })

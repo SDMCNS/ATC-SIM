@@ -1,5 +1,5 @@
 import React from "react";
-import { AlertTriangle, ArrowRight, Check, FileText, Mic, Send } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, Mic, Send } from "lucide-react";
 import { ConflictAlert, SimAircraft } from "../types";
 
 interface Props {
@@ -9,7 +9,6 @@ interface Props {
   onSelectFlight: (fid: string) => void;
   onAccept: (fid: string) => void;
   onHandoff: (fid: string) => void;
-  onViewFpl: (fid: string) => void;
   voiceRtEnabled?: boolean;
   listeningFlightId?: string | null;
   onPttClick?: (fid: string) => void;
@@ -22,7 +21,6 @@ export const FlightStrips: React.FC<Props> = ({
   onSelectFlight,
   onAccept,
   onHandoff,
-  onViewFpl,
   voiceRtEnabled,
   listeningFlightId,
   onPttClick,
@@ -58,6 +56,9 @@ export const FlightStrips: React.FC<Props> = ({
 
     const fmtCpa = (s: number) => `${Math.floor(s / 60)}m${String(Math.round(s % 60)).padStart(2, "0")}s`;
 
+    const isAttn = ac.handover_status === "ATTENTION" && ac.control_state === "CONTROLLED";
+    const isOnCourse = ac.handover_status === "ON_COURSE" && ac.control_state === "CONTROLLED";
+
     return (
       <div
         key={ac.flight_id}
@@ -69,15 +70,29 @@ export const FlightStrips: React.FC<Props> = ({
             ? "bg-orange-950/50 border-orange-500"
             : isSel
             ? "bg-sky-950/70 border-sky-400"
+            : isAttn
+            ? "bg-fuchsia-950/40 border-fuchsia-500/70"
+            : isOnCourse
+            ? "bg-emerald-950/25 border-emerald-700/60"
             : "bg-[#0d1522] border-slate-800 hover:border-slate-600"
         }`}
       >
         <div className="flex items-center justify-between gap-1">
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <span className="font-bold text-slate-100">{ac.callsign}</span>
             <span className="text-[10px] px-1 rounded bg-slate-800 text-slate-300">
               {ac.ac_type}
             </span>
+            {isAttn && (
+              <span className="text-[9px] px-1 rounded bg-fuchsia-600 text-white font-bold">
+                ATTN
+              </span>
+            )}
+            {isOnCourse && (
+              <span className="text-[9px] px-1 rounded bg-emerald-800 text-emerald-200 font-bold">
+                ON CRS
+              </span>
+            )}
             {!ac.cpdlc_equipped && (
               <span className="text-[10px] px-1 rounded bg-amber-900/60 text-amber-300">
                 VOICE
@@ -133,17 +148,6 @@ export const FlightStrips: React.FC<Props> = ({
                 {listeningFlightId === ac.flight_id ? "STOP" : "PTT"}
               </button>
             )}
-
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onViewFpl(ac.flight_id);
-              }}
-              className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 text-[10px] flex items-center gap-0.5"
-              title="View ICAO Flight Plan"
-            >
-              <FileText className="w-2.5 h-2.5" /> FPL
-            </button>
 
             {ac.control_state === "INBOUND" && (
               <button

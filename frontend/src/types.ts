@@ -128,6 +128,7 @@ export interface SimAircraft {
   cleared_mach?: number | null;
   holding_fix?: string | null;
   control_state: ControlState;
+  handover_status?: "ATTENTION" | "ON_COURSE" | "INBOUND";
   entry_mode: EntryExitMode;
   exit_mode: EntryExitMode;
   from_sector: string;
@@ -215,6 +216,8 @@ export interface ScoreBreakdown {
   late_accept_penalties: number;
   off_profile_penalties: number;
   missed_readback_penalties: number;
+  separation_lost_penalties: number;
+  separation_lost_count: number;
   player_total_nm: number;
   actual_benchmark_nm: number;
   planned_benchmark_nm: number;
@@ -228,10 +231,12 @@ export interface ScoreBreakdown {
 
 export interface SimStateSnapshot {
   sim_time_sec: number;
+  duration_sec: number;
   paused: boolean;
   speed_multiplier: number;
   game_over: boolean;
   game_over_reason?: string | null;
+  separation_lost: boolean;
   scenario_complete: boolean;
   voice_busy_until: number;
   wind_dir_deg: number;

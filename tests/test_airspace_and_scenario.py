@@ -53,9 +53,10 @@ def test_scenario_entry_exit_not_inside_sua():
     # Also verify no flight hits an SUA in its first 150s after spawn/accept
     for ac in aircraft:
         eng = SimEngine(env, [ac.model_copy(update={"spawn_time_sec": 0.0})], realism, seed=123)
+        eng.paused = False
         eng.accept_flight(ac.flight_id)
         for _ in range(150):
             eng.step(1.0)
-            assert not (eng.game_over and "SUA PENETRATION" in (eng.game_over_reason or "")), (
-                f"{ac.callsign} unavoidably hit SUA: {eng.game_over_reason}"
+            assert eng.snapshot().separation_lost is False, (
+                f"{ac.callsign} unavoidably hit SUA"
             )

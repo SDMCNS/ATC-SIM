@@ -33,7 +33,8 @@ def test_scenario_lifecycle_api():
     snap = data["snapshot"]
     assert len(snap["aircraft"]) >= 1
 
-    fid = snap["aircraft"][0]["flight_id"]
+    inbound_ac = next(a for a in snap["aircraft"] if a["control_state"] == "INBOUND")
+    fid = inbound_ac["flight_id"]
     acc = client.post(f"/api/sim/{sid}/accept/{fid}")
     assert acc.status_code == 200
     assert acc.json()["ok"] is True

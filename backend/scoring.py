@@ -35,6 +35,7 @@ def recompute_score(score: ScoreBreakdown, aircraft: List[SimAircraft]) -> Score
         + score.late_accept_penalties
         + score.off_profile_penalties
         + score.missed_readback_penalties
+        + score.separation_lost_penalties
     )
     score.total_score = score.direct_routing_bonus + score.handoff_bonus - penalties
     return score

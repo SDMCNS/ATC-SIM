@@ -18,8 +18,8 @@ Live 1 Hz radar workstation with electronic flight strips, 3D vertical profile l
 
 ![Game Screen](screenshots/game%20screen.png)
 
-### ICAO Flight Plan (FPL) — Planned vs. Assigned vs. Actual
-Inspect each flight's ICAO equipage (`RVSM`, `CPDLC/ATN`, wake category), filed route, and live **Planned vs. Assigned vs. Actual** values for `COPN`, `COPX`, `RFL`, `CFL`, and sector distance.
+### ICAO Flight Plan (FPL) — Docked Live Pane
+A permanently docked FPL pane in the main workstation displays the selected flight's ICAO equipage (`RVSM`, `CPDLC/ATN`, wake category) and live **Planned vs. Assigned vs. Actual** values for `COPN`, `COPX`, `RFL`, `CFL`, and sector distance without obscuring the radar.
 
 ![ICAO Flight Plan](screenshots/FPL.png)
 
@@ -36,6 +36,9 @@ Built-in reference modal explaining target colors, data blocks, airspace layers,
   - Dynamically partitions any FIR (`EGTTFIR`, `EGTTUIR`, `EHAAFIR`, `LFFFUIR`, `EDGGFIR`, `LOVVFIR`, `EBURUIR`, `LIMMUIR`) into lateral quadrants × vertical FL bands plus airport-centered TMAs.
   - Supports **Internal Sector-to-Sector / TMA Handoffs** and **External FIR Boundary Handoffs** with strict LOA exit profiles.
   - Exited aircraft continue flying past the boundary and gracefully fade out over 60 seconds.
+- **Shift Handover & Timed Sessions**:
+  - Configure session length (`10`–`45` minutes) at setup.
+  - Scenarios start **paused** with a pre-populated shift handover color-coded by status: **Needs Attention (`ATTN`)**, **On Course (`ON CRS`)**, and **Inbound (`INBOUND`)**.
 - **Planned vs. Actual Benchmarking**:
   - Scenarios are generated from `flights_planned.parquet` and scored against the real-world flown distances in `flights_actual.parquet` (`Efficiency %` and Direct Routing Bonus).
   - Scenario generation validates a 3-minute SUA-free initial corridor so no flight spawns in an unavoidable violation.
@@ -44,7 +47,7 @@ Built-in reference modal explaining target colors, data blocks, airspace layers,
   - **Voice (R/T)**: Higher penalty, **3s fast reaction**, optional frequency blocking, and **pilot readback errors** — catch and correct misread clearances before they take effect, or the aircraft flies the wrong clearance.
 - **3D Separation, MTCD & Safety**:
   - **5-minute MTCD** projects flights (clamped to their assigned `cleared_fl`) and highlights pairs projected to come within **separation minima + 10%** (`5.5 NM` & `1,100 ft` RVSM / `2,200 ft` non-RVSM) in the sidebar strips, 3D vertical profile, and HUD.
-  - **2-minute STCA** urgent alerts + instant **Game Over** on any simultaneous Loss of Separation (`5 NM` en-route / `3 NM` TMA **AND** `1,000 ft` vertical, or `2,000 ft` for non-RVSM flights) or active SUA penetration.
+  - **2-minute STCA** urgent alerts; any simultaneous Loss of Separation (`5 NM` en-route / `3 NM` TMA **AND** `1,000 ft` vertical, or `2,000 ft` for non-RVSM flights) or active SUA penetration deducts **500 points** and raises a **SEPARATION LOST** flag in the HUD and debrief.
 - **Mouse-Over Previews**:
   - Hovering an aircraft shows its **Filed/Planned Path**, **Approved/Active Path**, and **6-minute predicted conflicts / SUA penetrations**.
   - Hovering a **Pilot Request** previews the requested path and any predicted conflicts before you approve it.

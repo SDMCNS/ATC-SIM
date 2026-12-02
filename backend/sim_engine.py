@@ -16,6 +16,7 @@ from .config import (
     LATE_ACCEPT_PENALTY,
     MTCD_LOOKAHEAD_SEC,
     NON_RVSM_VERTICAL_SEP_FT,
+    SEPARATION_LOSS_PENALTY,
     STCA_LOOKAHEAD_SEC,
     TMA_H_SEP_NM,
     VERTICAL_SEP_FT,
@@ -54,6 +55,7 @@ class SimEngine:
         env: AirspaceEnvironment,
         scenario_aircraft: List[SimAircraft],
         realism: RealismOptions,
+        duration_min: int = 20,
         seed: Optional[int] = None,
     ) -> None:
         self.rng = random.Random(seed)
@@ -79,12 +81,15 @@ class SimEngine:
         self.weather_cells: List[WeatherCell] = []
 
         self.sim_time_sec: float = 0.0
-        self.paused: bool = False
+        self.duration_sec: float = float(max(300, duration_min * 60))
+        self.paused: bool = True
         self.speed_multiplier: int = 1
         self.game_over: bool = False
         self.game_over_reason: Optional[str] = None
         self.scenario_complete: bool = False
         self._late_penalized: set[str] = set()
+        self._active_violation_pairs: set[Tuple[str, str]] = set()
+        self._active_sua_violations: set[str] = set()
         self._next_req_time: float = 45.0
 
         # Wind
@@ -257,9 +262,10 @@ class SimEngine:
         self._check_separation_and_conflicts()
         recompute_score(self.score, list(self.aircraft.values()))
 
-        # Check completion
-        if not self.pending_spawns and all(
-            a.control_state == ControlState.EXITED for a in self.aircraft.values()
+        # Check completion (timed session OR all flights exited)
+        if self.sim_time_sec >= self.duration_sec or (
+            not self.pending_spawns
+            and all(a.control_state == ControlState.EXITED for a in self.aircraft.values())
         ):
             self.scenario_complete = True
 
@@ -410,14 +416,23 @@ class SimEngine:
         alerts: List[ConflictAlert] = []
         base_h_min = TMA_H_SEP_NM if self.active_sector.sector_type == SectorType.TMA else ENROUTE_H_SEP_NM
 
+        current_pairs: set[Tuple[str, str]] = set()
+        current_suas: set[str] = set()
+
         for i in range(len(active)):
             a = active[i]
-            # SUA violation check
+            # SUA violation check (serious penalty + SEPARATION LOST flag, no game over)
             for min_fl, max_fl, poly in self.sua_polys:
                 if min_fl <= a.fl <= max_fl and poly.contains(Point(a.lon, a.lat)):
-                    self.game_over = True
-                    self.game_over_reason = f"SUA PENETRATION: {a.callsign} entered active Danger Area at FL{int(a.fl):03d}"
-                    return
+                    current_suas.add(a.flight_id)
+                    if a.flight_id not in self._active_sua_violations:
+                        self.score.separation_lost_count += 1
+                        self.score.separation_lost_penalties += SEPARATION_LOSS_PENALTY
+                        self.comms.log(
+                            self.sim_time_sec,
+                            f"SEPARATION LOST (SUA): {a.callsign} entered Danger Area at FL{int(a.fl):03d} (-{SEPARATION_LOSS_PENALTY} pts)",
+                        )
+                    break
 
             for j in range(i + 1, len(active)):
                 b = active[j]
@@ -444,11 +459,15 @@ class SimEngine:
                         h_min = max(h_min, wake_pair)
 
                 if h_dist < h_min and v_dist < v_min:
-                    self.game_over = True
-                    self.game_over_reason = (
-                        f"LOSS OF SEPARATION: {a.callsign} & {b.callsign} "
-                        f"({h_dist:.1f} NM < {h_min:.1f} NM, {int(v_dist)} ft < {int(v_min)} ft)"
-                    )
+                    pair_key = (min(a.flight_id, b.flight_id), max(a.flight_id, b.flight_id))
+                    current_pairs.add(pair_key)
+                    if pair_key not in self._active_violation_pairs:
+                        self.score.separation_lost_count += 1
+                        self.score.separation_lost_penalties += SEPARATION_LOSS_PENALTY
+                        self.comms.log(
+                            self.sim_time_sec,
+                            f"SEPARATION LOST: {a.callsign} & {b.callsign} ({h_dist:.1f}NM, {int(v_dist)}ft) (-{SEPARATION_LOSS_PENALTY} pts)",
+                        )
                     alerts.append(
                         ConflictAlert(
                             flight_a=a.flight_id,
@@ -461,8 +480,7 @@ class SimEngine:
                             severity="VIOLATION",
                         )
                     )
-                    self.conflicts = alerts
-                    return
+                    continue
 
                 # Lookahead CPA (3D: STCA <= 2 min at exact minima; MTCD <= 5 min at minima + 10%)
                 stca_hit = self._predict_conflict(a, b, STCA_LOOKAHEAD_SEC, h_min, v_min)
@@ -498,6 +516,8 @@ class SimEngine:
                                 severity="MTCD",
                             )
                         )
+        self._active_violation_pairs = current_pairs
+        self._active_sua_violations = current_suas
         self.conflicts = alerts
 
     @staticmethod
@@ -531,10 +551,12 @@ class SimEngine:
     def snapshot(self) -> SimStateSnapshot:
         return SimStateSnapshot(
             sim_time_sec=round(self.sim_time_sec, 1),
+            duration_sec=self.duration_sec,
             paused=self.paused,
             speed_multiplier=self.speed_multiplier,
             game_over=self.game_over,
             game_over_reason=self.game_over_reason,
+            separation_lost=(len(self._active_violation_pairs) > 0 or len(self._active_sua_violations) > 0),
             scenario_complete=self.scenario_complete,
             voice_busy_until=round(self.comms.voice_busy_until, 1),
             wind_dir_deg=self.wind_dir_deg,
