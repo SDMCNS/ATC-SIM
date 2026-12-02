@@ -1,0 +1,23 @@
+# Raw full dataset (827 MB; use data_lite/ or regenerate with scripts/build_data_lite.py)
+data/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Environment & IDE
+.env
+.env.*
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

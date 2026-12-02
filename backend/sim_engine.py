@@ -1,0 +1,530 @@
+"""Core 1Hz 3D ATC Simulation Engine: kinematics, separation/STCA/MTCD, handoffs, and weather."""
+
+from __future__ import annotations
+import math
+import random
+from typing import Dict, List, Optional, Tuple
+import uuid
+from shapely.geometry import Point, Polygon
+
+from .airspace import destination_point, haversine_nm, initial_bearing_deg
+from .comms import CommsManager
+from .config import (
+    ENROUTE_H_SEP_NM,
+    HANDOFF_OFF_PROFILE_PENALTY,
+    HANDOFF_PERFECT_PTS,
+    LATE_ACCEPT_PENALTY,
+    MTCD_LOOKAHEAD_SEC,
+    NON_RVSM_VERTICAL_SEP_FT,
+    STCA_LOOKAHEAD_SEC,
+    TMA_H_SEP_NM,
+    VERTICAL_SEP_FT,
+    WAKE_MINIMA_NM,
+)
+from .models import (
+    AirspaceEnvironment,
+    ClearanceCommand,
+    CommChannel,
+    ConflictAlert,
+    ControlState,
+    LatLon,
+    NavFix,
+    PilotRequest,
+    RealismOptions,
+    ScoreBreakdown,
+    Sector3D,
+    SectorType,
+    SimAircraft,
+    SimStateSnapshot,
+    WeatherCell,
+)
+from .performance import get_aircraft_perf, ias_mach_to_tas_kts
+from .scoring import recompute_score
+
+
+def _angle_diff_deg(target: float, current: float) -> float:
+    return (target - current + 540.0) % 360.0 - 180.0
+
+
+class SimEngine:
+    """Stateful 3D ATC simulation engine."""
+
+    def __init__(
+        self,
+        env: AirspaceEnvironment,
+        scenario_aircraft: List[SimAircraft],
+        realism: RealismOptions,
+        seed: Optional[int] = None,
+    ) -> None:
+        self.rng = random.Random(seed)
+        self.env = env
+        self.active_sector: Sector3D = next(
+            s for s in env.sectors if s.sector_id == env.active_sector_id
+        )
+        self.sector_poly = Polygon([(p.lon, p.lat) for p in self.active_sector.polygon])
+        self.sua_polys: List[Tuple[int, int, Polygon]] = [
+            (s.min_fl, s.max_fl, Polygon([(p.lon, p.lat) for p in s.polygon]))
+            for s in env.suas
+            if s.active
+        ]
+        self.fix_lookup: Dict[str, NavFix] = {f.ident: f for f in env.fixes}
+        self.realism = realism
+
+        self.pending_spawns: List[SimAircraft] = list(scenario_aircraft)
+        self.aircraft: Dict[str, SimAircraft] = {}
+        self.comms = CommsManager(rng=self.rng)
+        self.score = ScoreBreakdown()
+        self.conflicts: List[ConflictAlert] = []
+        self.pilot_requests: List[PilotRequest] = []
+        self.weather_cells: List[WeatherCell] = []
+
+        self.sim_time_sec: float = 0.0
+        self.paused: bool = False
+        self.speed_multiplier: int = 1
+        self.game_over: bool = False
+        self.game_over_reason: Optional[str] = None
+        self.scenario_complete: bool = False
+        self._late_penalized: set[str] = set()
+        self._next_req_time: float = 45.0
+
+        # Wind
+        if realism.aloft_wind:
+            self.wind_dir_deg = float(self.rng.choice([240, 260, 280, 300, 90]))
+            self.wind_speed_kts = float(self.rng.randint(25, 55))
+        else:
+            self.wind_dir_deg = 270.0
+            self.wind_speed_kts = 0.0
+
+        # Weather cells
+        if realism.weather_cells:
+            for i in range(2):
+                self.weather_cells.append(
+                    WeatherCell(
+                        cell_id=f"WX{i+1}",
+                        lat=self.active_sector.center.lat + self.rng.uniform(-0.35, 0.35),
+                        lon=self.active_sector.center.lon + self.rng.uniform(-0.45, 0.45),
+                        radius_nm=self.rng.uniform(7.0, 12.0),
+                        top_fl=self.rng.randint(280, 390),
+                        vx_kts=self.rng.uniform(10.0, 22.0),
+                        vy_kts=self.rng.uniform(-8.0, 8.0),
+                    )
+                )
+
+        # Spawn t=0 aircraft immediately
+        self._spawn_due_aircraft()
+
+    def _spawn_due_aircraft(self) -> None:
+        still_waiting: List[SimAircraft] = []
+        for ac in self.pending_spawns:
+            if self.sim_time_sec >= ac.spawn_time_sec:
+                self.aircraft[ac.flight_id] = ac
+                self.comms.log(
+                    self.sim_time_sec,
+                    f"INBOUND {ac.callsign} ({ac.ac_type}) via {ac.entry_fix} FL{ac.entry_fl:03d} [{ac.entry_mode.value}]",
+                )
+            else:
+                still_waiting.append(ac)
+        self.pending_spawns = still_waiting
+
+    def accept_flight(self, flight_id: str) -> Tuple[bool, str]:
+        ac = self.aircraft.get(flight_id)
+        if not ac:
+            return False, "Flight not found"
+        if ac.control_state != ControlState.INBOUND:
+            return False, "Flight already assumed or exited"
+        ac.control_state = ControlState.CONTROLLED
+        self.comms.log(self.sim_time_sec, f"ASSUMED {ac.callsign} -> EXIT {ac.exit_fix} FL{ac.exit_fl:03d}")
+        return True, "Accepted"
+
+    def handoff_flight(self, flight_id: str) -> Tuple[bool, str]:
+        ac = self.aircraft.get(flight_id)
+        if not ac:
+            return False, "Flight not found"
+        if ac.control_state != ControlState.CONTROLLED:
+            return False, "Flight not under your control"
+
+        dist_to_exit = haversine_nm(ac.lat, ac.lon, ac.exit_lat, ac.exit_lon)
+        fl_diff = abs(ac.fl - ac.exit_fl)
+
+        if self.realism.loa_strict and (dist_to_exit > 35.0 or fl_diff > 25.0):
+            self.score.off_profile_penalties += HANDOFF_OFF_PROFILE_PENALTY
+            self.comms.log(
+                self.sim_time_sec,
+                f"HANDOFF WARNING {ac.callsign} to {ac.to_sector}: OFF-PROFILE (dist {dist_to_exit:.0f}NM, ΔFL {fl_diff:.0f}) (-{HANDOFF_OFF_PROFILE_PENALTY} pts)",
+            )
+        else:
+            self.score.handoff_bonus += HANDOFF_PERFECT_PTS
+            self.comms.log(
+                self.sim_time_sec,
+                f"HANDOFF {ac.callsign} -> {ac.to_sector} [{ac.handoff_type.value}] (+{HANDOFF_PERFECT_PTS} pts)",
+            )
+
+        ac.control_state = ControlState.OUTBOUND
+        return True, "Handed off"
+
+    def issue_clearance(self, cmd: ClearanceCommand) -> Tuple[bool, str]:
+        ac = self.aircraft.get(cmd.flight_id)
+        if not ac:
+            return False, "Flight not found"
+        if ac.control_state not in (ControlState.CONTROLLED, ControlState.INBOUND):
+            return False, "Flight not controllable"
+        return self.comms.issue_clearance(
+            self.sim_time_sec,
+            ac,
+            cmd,
+            self.realism,
+            self.env.fixes,
+            self.score,
+        )
+
+    def correct_readback(self, readback_id: str) -> Tuple[bool, str]:
+        cmd = self.comms.correct_readback(self.sim_time_sec, readback_id, self.score)
+        if not cmd:
+            return False, "Readback not found or already resolved"
+        ac = self.aircraft.get(cmd.flight_id)
+        if ac:
+            self._apply_command(ac, cmd)
+        return True, "Readback corrected"
+
+    def resolve_pilot_request(self, request_id: str, approve: bool) -> Tuple[bool, str]:
+        for req in self.pilot_requests:
+            if req.request_id == request_id and not req.resolved:
+                req.resolved = True
+                if approve:
+                    ac = self.aircraft.get(req.flight_id)
+                    if ac:
+                        self._apply_command(ac, req.suggested_command)
+                        self.comms.log(self.sim_time_sec, f"APPROVED REQ {req.callsign}: {req.summary}")
+                else:
+                    self.comms.log(self.sim_time_sec, f"UNABLE REQ {req.callsign}: {req.summary}")
+                return True, "Request resolved"
+        return False, "Request not found"
+
+    def _apply_command(self, ac: SimAircraft, cmd: ClearanceCommand) -> None:
+        if cmd.direct_fix:
+            ac.cleared_direct_fix = cmd.direct_fix
+            ac.cleared_heading = None
+            ac.holding_fix = None
+        if cmd.heading_deg is not None:
+            ac.cleared_heading = cmd.heading_deg % 360.0
+            ac.cleared_direct_fix = None
+            ac.holding_fix = None
+        if cmd.target_fl is not None:
+            ac.cleared_fl = cmd.target_fl
+        if cmd.target_ias is not None:
+            ac.cleared_ias = cmd.target_ias
+            ac.cleared_mach = None
+        if cmd.target_mach is not None:
+            ac.cleared_mach = cmd.target_mach
+            ac.cleared_ias = None
+        if cmd.hold_fix:
+            ac.holding_fix = cmd.hold_fix
+
+    def step(self, dt_sec: float = 1.0) -> None:
+        if self.paused or self.game_over or self.scenario_complete:
+            return
+
+        self.sim_time_sec += dt_sec
+        self._spawn_due_aircraft()
+
+        # Process comms
+        due_cmds = self.comms.tick(self.sim_time_sec, self.aircraft, self.score)
+        for fid, cmd in due_cmds:
+            ac = self.aircraft.get(fid)
+            if ac:
+                self._apply_command(ac, cmd)
+
+        # Move weather cells
+        for cell in self.weather_cells:
+            d_nm = math.hypot(cell.vx_kts, cell.vy_kts) * (dt_sec / 3600.0)
+            if d_nm > 0:
+                brg = (math.degrees(math.atan2(cell.vx_kts, cell.vy_kts)) + 360.0) % 360.0
+                cell.lat, cell.lon = destination_point(cell.lat, cell.lon, brg, d_nm)
+
+        # Advance aircraft kinematics (keep EXITED aircraft flying for 60s fade-out)
+        for ac in self.aircraft.values():
+            if ac.control_state == ControlState.EXITED:
+                if ac.exit_time_sec is not None and (self.sim_time_sec - ac.exit_time_sec) > 65.0:
+                    continue
+            self._advance_aircraft(ac, dt_sec)
+
+        # Occasional pilot requests
+        if self.realism.pilot_requests and self.sim_time_sec >= self._next_req_time:
+            self._next_req_time = self.sim_time_sec + self.rng.uniform(75.0, 130.0)
+            self._maybe_spawn_pilot_request()
+
+        # Separation & STCA/MTCD
+        self._check_separation_and_conflicts()
+        recompute_score(self.score, list(self.aircraft.values()))
+
+        # Check completion
+        if not self.pending_spawns and all(
+            a.control_state == ControlState.EXITED for a in self.aircraft.values()
+        ):
+            self.scenario_complete = True
+
+    def _advance_aircraft(self, ac: SimAircraft, dt_sec: float) -> None:
+        perf = get_aircraft_perf(ac.ac_type)
+
+        # Lateral target heading
+        if ac.holding_fix:
+            target_hdg = (ac.heading_deg + 45.0 * dt_sec / 15.0) % 360.0
+        elif ac.cleared_heading is not None:
+            target_hdg = ac.cleared_heading
+        elif ac.cleared_direct_fix and ac.cleared_direct_fix in self.fix_lookup:
+            fx = self.fix_lookup[ac.cleared_direct_fix]
+            target_hdg = initial_bearing_deg(ac.lat, ac.lon, fx.lat, fx.lon)
+        else:
+            target_hdg = initial_bearing_deg(ac.lat, ac.lon, ac.exit_lat, ac.exit_lon)
+
+        diff = _angle_diff_deg(target_hdg, ac.heading_deg)
+        max_turn = perf.turn_rate_dps * dt_sec
+        if abs(diff) <= max_turn:
+            ac.heading_deg = target_hdg
+        else:
+            ac.heading_deg = (ac.heading_deg + math.copysign(max_turn, diff)) % 360.0
+
+        # Vertical movement
+        fl_diff = ac.cleared_fl - ac.fl
+        if abs(fl_diff) < 0.1:
+            ac.fl = float(ac.cleared_fl)
+            ac.vs_fpm = 0.0
+        elif fl_diff > 0:
+            step_fl = (perf.climb_vs_fpm / 100.0) * (dt_sec / 60.0)
+            ac.fl = min(float(ac.cleared_fl), ac.fl + step_fl)
+            ac.vs_fpm = perf.climb_vs_fpm
+        else:
+            step_fl = (perf.descent_vs_fpm / 100.0) * (dt_sec / 60.0)
+            ac.fl = max(float(ac.cleared_fl), ac.fl - step_fl)
+            ac.vs_fpm = -perf.descent_vs_fpm
+
+        # Speed & wind
+        ac.tas_kts = ias_mach_to_tas_kts(ac.fl, ac.cleared_ias, ac.cleared_mach, perf)
+        wind_to_deg = (self.wind_dir_deg + 180.0) % 360.0
+        vx = ac.tas_kts * math.sin(math.radians(ac.heading_deg)) + self.wind_speed_kts * math.sin(math.radians(wind_to_deg))
+        vy = ac.tas_kts * math.cos(math.radians(ac.heading_deg)) + self.wind_speed_kts * math.cos(math.radians(wind_to_deg))
+        ac.gs_kts = max(100.0, math.hypot(vx, vy))
+        track_deg = (math.degrees(math.atan2(vx, vy)) + 360.0) % 360.0
+
+        step_nm = ac.gs_kts * (dt_sec / 3600.0)
+        new_lat, new_lon = destination_point(ac.lat, ac.lon, track_deg, step_nm)
+
+        in_3d = (
+            self.active_sector.min_fl <= ac.fl <= self.active_sector.max_fl
+            and self.sector_poly.contains(Point(new_lon, new_lat))
+        )
+
+        if in_3d and ac.enter_time_sec is None:
+            ac.enter_time_sec = self.sim_time_sec
+            if ac.fpl is not None:
+                ac.fpl.copn_actual = self._nearest_fix(new_lat, new_lon, ac.entry_fix)
+                ac.fpl.copn_fl_actual = int(round(ac.fl))
+        if in_3d and ac.control_state != ControlState.EXITED:
+            ac.distance_flown_nm += step_nm
+            if ac.control_state == ControlState.INBOUND and ac.flight_id not in self._late_penalized:
+                self._late_penalized.add(ac.flight_id)
+                self.score.late_accept_penalties += LATE_ACCEPT_PENALTY
+                self.comms.log(
+                    self.sim_time_sec,
+                    f"LATE ACCEPT: {ac.callsign} entered sector without assumption (-{LATE_ACCEPT_PENALTY} pts)",
+                )
+
+        ac.lat = new_lat
+        ac.lon = new_lon
+        if ac.fpl is not None and ac.control_state != ControlState.EXITED:
+            ac.fpl.actual_fl = int(round(ac.fl))
+            ac.fpl.assigned_fl = ac.cleared_fl
+        if int(self.sim_time_sec) % 10 == 0:
+            ac.trail.append(LatLon(lat=round(new_lat, 4), lon=round(new_lon, 4)))
+            if len(ac.trail) > 30:
+                ac.trail = ac.trail[-30:]
+
+        # Exit condition: only mark EXITED once the aircraft has actually left the 3D sector
+        # (either laterally outside sector_poly OR vertically outside [min_fl, max_fl])
+        if ac.control_state != ControlState.EXITED:
+            dist_exit = haversine_nm(ac.lat, ac.lon, ac.exit_lat, ac.exit_lon)
+            if not in_3d and (ac.enter_time_sec is not None or dist_exit <= 8.0):
+                ac.control_state = ControlState.EXITED
+                ac.exit_time_sec = self.sim_time_sec
+                if ac.fpl is not None:
+                    ac.fpl.copx_actual = self._nearest_fix(ac.lat, ac.lon, ac.exit_fix)
+                    ac.fpl.copx_fl_actual = int(round(ac.fl))
+                self.comms.log(
+                    self.sim_time_sec,
+                    f"EXITED {ac.callsign} ({ac.distance_flown_nm:.1f} NM vs {ac.actual_sector_dist_nm:.1f} NM actual)",
+                )
+
+    def _nearest_fix(self, lat: float, lon: float, fallback: str) -> str:
+        best = fallback
+        best_d = 20.0
+        for fx in self.env.fixes:
+            d = haversine_nm(lat, lon, fx.lat, fx.lon)
+            if d < best_d:
+                best_d = d
+                best = fx.ident
+        return best
+
+    def _maybe_spawn_pilot_request(self) -> None:
+        controlled = [a for a in self.aircraft.values() if a.control_state == ControlState.CONTROLLED]
+        if not controlled:
+            return
+        ac = self.rng.choice(controlled)
+        if any(r.flight_id == ac.flight_id and not r.resolved for r in self.pilot_requests):
+            return
+        if ac.fpl and ac.fpl.rfl > ac.cleared_fl + 10 and ac.fpl.rfl <= self.active_sector.max_fl:
+            req = PilotRequest(
+                request_id=str(uuid.uuid4())[:8],
+                flight_id=ac.flight_id,
+                callsign=ac.callsign,
+                request_type="STEP_CLIMB",
+                summary=f"REQUEST RFL FL{ac.fpl.rfl:03d}",
+                suggested_command=ClearanceCommand(
+                    flight_id=ac.flight_id,
+                    channel=CommChannel.VOICE,
+                    target_fl=ac.fpl.rfl,
+                ),
+                created_at=self.sim_time_sec,
+            )
+        else:
+            req = PilotRequest(
+                request_id=str(uuid.uuid4())[:8],
+                flight_id=ac.flight_id,
+                callsign=ac.callsign,
+                request_type="DCT",
+                summary=f"REQUEST DIRECT {ac.exit_fix}",
+                suggested_command=ClearanceCommand(
+                    flight_id=ac.flight_id,
+                    channel=CommChannel.VOICE,
+                    direct_fix=ac.exit_fix,
+                ),
+                created_at=self.sim_time_sec,
+            )
+        self.pilot_requests.append(req)
+        self.comms.log(self.sim_time_sec, f"PILOT REQ <- {ac.callsign}: {req.summary}")
+
+    def _check_separation_and_conflicts(self) -> None:
+        active = [
+            a for a in self.aircraft.values()
+            if a.control_state in (ControlState.CONTROLLED, ControlState.OUTBOUND)
+        ]
+        alerts: List[ConflictAlert] = []
+        base_h_min = TMA_H_SEP_NM if self.active_sector.sector_type == SectorType.TMA else ENROUTE_H_SEP_NM
+
+        for i in range(len(active)):
+            a = active[i]
+            # SUA violation check
+            for min_fl, max_fl, poly in self.sua_polys:
+                if min_fl <= a.fl <= max_fl and poly.contains(Point(a.lon, a.lat)):
+                    self.game_over = True
+                    self.game_over_reason = f"SUA PENETRATION: {a.callsign} entered active Danger Area at FL{int(a.fl):03d}"
+                    return
+
+            for j in range(i + 1, len(active)):
+                b = active[j]
+                h_dist = haversine_nm(a.lat, a.lon, b.lat, b.lon)
+                v_dist = abs(a.fl - b.fl) * 100.0
+
+                non_rvsm_pair = (
+                    (a.fpl is not None and not a.fpl.rvsm_capable)
+                    or (b.fpl is not None and not b.fpl.rvsm_capable)
+                )
+                v_min = (
+                    NON_RVSM_VERTICAL_SEP_FT
+                    if (
+                        (not self.realism.rvsm_enforced and max(a.fl, b.fl) > 410)
+                        or (non_rvsm_pair and 290 <= max(a.fl, b.fl) <= 410)
+                        or max(a.fl, b.fl) > 410
+                    )
+                    else VERTICAL_SEP_FT
+                )
+                h_min = base_h_min
+                if self.realism.wake_turbulence:
+                    wake_pair = WAKE_MINIMA_NM.get((a.wake_category, b.wake_category)) or WAKE_MINIMA_NM.get((b.wake_category, a.wake_category))
+                    if wake_pair:
+                        h_min = max(h_min, wake_pair)
+
+                if h_dist < h_min and v_dist < v_min:
+                    self.game_over = True
+                    self.game_over_reason = (
+                        f"LOSS OF SEPARATION: {a.callsign} & {b.callsign} "
+                        f"({h_dist:.1f} NM < {h_min:.1f} NM, {int(v_dist)} ft < {int(v_min)} ft)"
+                    )
+                    alerts.append(
+                        ConflictAlert(
+                            flight_a=a.flight_id,
+                            callsign_a=a.callsign,
+                            flight_b=b.flight_id,
+                            callsign_b=b.callsign,
+                            horizontal_nm=round(h_dist, 2),
+                            vertical_ft=round(v_dist, 0),
+                            time_to_cpa_sec=0.0,
+                            severity="VIOLATION",
+                        )
+                    )
+                    self.conflicts = alerts
+                    return
+
+                # Lookahead CPA (3D: earliest predicted simultaneous H & V breach within 5 min)
+                cpa_t, cpa_h, cpa_v = self._predict_cpa(a, b, MTCD_LOOKAHEAD_SEC, h_min, v_min)
+                if cpa_h < h_min and cpa_v < v_min:
+                    sev = "STCA" if cpa_t <= STCA_LOOKAHEAD_SEC else "MTCD"
+                    alerts.append(
+                        ConflictAlert(
+                            flight_a=a.flight_id,
+                            callsign_a=a.callsign,
+                            flight_b=b.flight_id,
+                            callsign_b=b.callsign,
+                            horizontal_nm=round(cpa_h, 2),
+                            vertical_ft=round(cpa_v, 0),
+                            time_to_cpa_sec=round(cpa_t, 1),
+                            severity=sev,
+                        )
+                    )
+        self.conflicts = alerts
+
+    def _predict_cpa(
+        self,
+        a: SimAircraft,
+        b: SimAircraft,
+        horizon_sec: float,
+        h_min: float,
+        v_min: float,
+    ) -> Tuple[float, float, float]:
+        best_t = horizon_sec
+        best_h = 999.0
+        best_v = 99999.0
+        for t in range(15, int(horizon_sec) + 1, 15):
+            alat, alon = destination_point(a.lat, a.lon, a.heading_deg, a.gs_kts * (t / 3600.0))
+            blat, blon = destination_point(b.lat, b.lon, b.heading_deg, b.gs_kts * (t / 3600.0))
+            h = haversine_nm(alat, alon, blat, blon)
+            afl = a.fl + (a.vs_fpm / 100.0) * (t / 60.0)
+            bfl = b.fl + (b.vs_fpm / 100.0) * (t / 60.0)
+            v = abs(afl - bfl) * 100.0
+            if h < h_min and v < v_min:
+                return float(t), h, v
+            if h < best_h:
+                best_h = h
+                best_v = v
+                best_t = float(t)
+        return best_t, best_h, best_v
+
+    def snapshot(self) -> SimStateSnapshot:
+        return SimStateSnapshot(
+            sim_time_sec=round(self.sim_time_sec, 1),
+            paused=self.paused,
+            speed_multiplier=self.speed_multiplier,
+            game_over=self.game_over,
+            game_over_reason=self.game_over_reason,
+            scenario_complete=self.scenario_complete,
+            voice_busy_until=round(self.comms.voice_busy_until, 1),
+            wind_dir_deg=self.wind_dir_deg,
+            wind_speed_kts=self.wind_speed_kts,
+            aircraft=list(self.aircraft.values()),
+            conflicts=self.conflicts,
+            pending_uplinks=self.comms.pending_uplinks,
+            readback_queue=[r for r in self.comms.readback_queue if not r.resolved],
+            pilot_requests=[r for r in self.pilot_requests if not r.resolved],
+            weather_cells=self.weather_cells,
+            comms_log=self.comms.comms_log[-30:],
+            score=self.score,
+        )
