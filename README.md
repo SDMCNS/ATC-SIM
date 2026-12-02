@@ -43,8 +43,8 @@ Built-in reference modal explaining target colors, data blocks, airspace layers,
   - **CPDLC**: Low score penalty, 100% clear, **15–60s execution lead time**.
   - **Voice (R/T)**: Higher penalty, **3s fast reaction**, optional frequency blocking, and **pilot readback errors** — catch and correct misread clearances before they take effect, or the aircraft flies the wrong clearance.
 - **3D Separation, MTCD & Safety**:
-  - **5-minute MTCD** highlights conflicting aircraft in the sidebar strips, 3D vertical profile, and HUD.
-  - **2-minute STCA** urgent alerts + instant **Game Over** on any Loss of Separation (`5 NM` en-route / `3 NM` TMA & `1,000 ft` vertical, or `2,000 ft` for non-RVSM flights) or active SUA penetration.
+  - **5-minute MTCD** projects flights (clamped to their assigned `cleared_fl`) and highlights pairs projected to come within **separation minima + 10%** (`5.5 NM` & `1,100 ft` RVSM / `2,200 ft` non-RVSM) in the sidebar strips, 3D vertical profile, and HUD.
+  - **2-minute STCA** urgent alerts + instant **Game Over** on any simultaneous Loss of Separation (`5 NM` en-route / `3 NM` TMA **AND** `1,000 ft` vertical, or `2,000 ft` for non-RVSM flights) or active SUA penetration.
 - **Mouse-Over Previews**:
   - Hovering an aircraft shows its **Filed/Planned Path**, **Approved/Active Path**, and **6-minute predicted conflicts / SUA penetrations**.
   - Hovering a **Pilot Request** previews the requested path and any predicted conflicts before you approve it.
