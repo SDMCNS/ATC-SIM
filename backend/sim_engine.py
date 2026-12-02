@@ -464,10 +464,10 @@ class SimEngine:
                     self.conflicts = alerts
                     return
 
-                # Lookahead CPA (3D: earliest predicted simultaneous H & V breach within 5 min)
-                cpa_t, cpa_h, cpa_v = self._predict_cpa(a, b, MTCD_LOOKAHEAD_SEC, h_min, v_min)
-                if cpa_h < h_min and cpa_v < v_min:
-                    sev = "STCA" if cpa_t <= STCA_LOOKAHEAD_SEC else "MTCD"
+                # Lookahead CPA (3D: STCA <= 2 min at exact minima; MTCD <= 5 min at minima + 10%)
+                stca_hit = self._predict_conflict(a, b, STCA_LOOKAHEAD_SEC, h_min, v_min)
+                if stca_hit is not None:
+                    cpa_t, cpa_h, cpa_v = stca_hit
                     alerts.append(
                         ConflictAlert(
                             flight_a=a.flight_id,
@@ -477,36 +477,56 @@ class SimEngine:
                             horizontal_nm=round(cpa_h, 2),
                             vertical_ft=round(cpa_v, 0),
                             time_to_cpa_sec=round(cpa_t, 1),
-                            severity=sev,
+                            severity="STCA",
                         )
                     )
+                else:
+                    mtcd_hit = self._predict_conflict(
+                        a, b, MTCD_LOOKAHEAD_SEC, h_min * 1.10, v_min * 1.10
+                    )
+                    if mtcd_hit is not None:
+                        cpa_t, cpa_h, cpa_v = mtcd_hit
+                        alerts.append(
+                            ConflictAlert(
+                                flight_a=a.flight_id,
+                                callsign_a=a.callsign,
+                                flight_b=b.flight_id,
+                                callsign_b=b.callsign,
+                                horizontal_nm=round(cpa_h, 2),
+                                vertical_ft=round(cpa_v, 0),
+                                time_to_cpa_sec=round(cpa_t, 1),
+                                severity="MTCD",
+                            )
+                        )
         self.conflicts = alerts
 
-    def _predict_cpa(
+    @staticmethod
+    def _project_fl(ac: SimAircraft, t_sec: float) -> float:
+        raw = ac.fl + (ac.vs_fpm / 100.0) * (t_sec / 60.0)
+        if ac.vs_fpm > 0:
+            return min(float(ac.cleared_fl), raw)
+        if ac.vs_fpm < 0:
+            return max(float(ac.cleared_fl), raw)
+        return ac.fl
+
+    def _predict_conflict(
         self,
         a: SimAircraft,
         b: SimAircraft,
         horizon_sec: float,
-        h_min: float,
-        v_min: float,
-    ) -> Tuple[float, float, float]:
-        best_t = horizon_sec
-        best_h = 999.0
-        best_v = 99999.0
+        h_limit: float,
+        v_limit: float,
+    ) -> Optional[Tuple[float, float, float]]:
         for t in range(15, int(horizon_sec) + 1, 15):
             alat, alon = destination_point(a.lat, a.lon, a.heading_deg, a.gs_kts * (t / 3600.0))
             blat, blon = destination_point(b.lat, b.lon, b.heading_deg, b.gs_kts * (t / 3600.0))
             h = haversine_nm(alat, alon, blat, blon)
-            afl = a.fl + (a.vs_fpm / 100.0) * (t / 60.0)
-            bfl = b.fl + (b.vs_fpm / 100.0) * (t / 60.0)
+            afl = self._project_fl(a, float(t))
+            bfl = self._project_fl(b, float(t))
             v = abs(afl - bfl) * 100.0
-            if h < h_min and v < v_min:
+            if h < h_limit and v < v_limit:
                 return float(t), h, v
-            if h < best_h:
-                best_h = h
-                best_v = v
-                best_t = float(t)
-        return best_t, best_h, best_v
+        return None
 
     def snapshot(self) -> SimStateSnapshot:
         return SimStateSnapshot(

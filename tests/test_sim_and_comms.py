@@ -131,3 +131,31 @@ def test_mtcd_5_minute_lookahead():
     eng.step(1.0)
     assert eng.game_over is False
     assert any(c.severity == "MTCD" and c.time_to_cpa_sec <= 300.0 for c in eng.conflicts)
+
+
+def test_no_false_conflict_when_climbing_to_safe_cleared_fl():
+    env = _make_test_env()
+    # A is at FL300 climbing to FL320; B is level at FL350 directly ahead.
+    # Clamped to cleared_fl=320, vertical sep stays >= 3000 ft -> NO conflict.
+    ac1 = _make_ac("F1", "BAW101", 52.0, 1.00, 300.0, 90.0)
+    ac1.cleared_fl = 320
+    ac1.vs_fpm = 1800.0
+    ac2 = _make_ac("F2", "DLH202", 52.0, 1.40, 350.0, 270.0)
+    eng = SimEngine(env, [ac1, ac2], RealismOptions(tier=1), seed=1)
+
+    eng.step(1.0)
+    assert eng.game_over is False
+    assert len(eng.conflicts) == 0
+
+
+def test_mtcd_ten_percent_buffer():
+    env = _make_test_env()
+    # Parallel tracks ~5.2 NM apart (lat diff 0.087 deg) and 1050 ft apart (within 5.5 NM & 1100 ft -> MTCD, not STCA)
+    ac1 = _make_ac("F1", "BAW101", 52.000, 1.00, 320.0, 90.0)
+    ac2 = _make_ac("F2", "DLH202", 52.087, 1.40, 330.5, 270.0)
+    eng = SimEngine(env, [ac1, ac2], RealismOptions(tier=1), seed=1)
+
+    eng.step(1.0)
+    assert eng.game_over is False
+    assert any(c.severity == "MTCD" for c in eng.conflicts)
+    assert not any(c.severity == "STCA" for c in eng.conflicts)
