@@ -53,20 +53,6 @@ Built-in reference modal explaining target colors, data blocks, airspace layers,
 
 ---
 
-## Data & Streamlined Subset (`data_lite/`)
-
-The simulator runs on Parquet datasets via **DuckDB**.
-- Full dataset (`data/`): ~827 MB across 18 Parquet files.
-- Streamlined subset (`data_lite/`): **~45 MB** (94.5% smaller), filtered to the 8 featured European FIRs and 3 days of traffic (Oct 5–7, 2025) across the 13 actively used tables.
-
-To rebuild `data_lite/` from `data/`:
-```powershell
-python scripts/build_data_lite.py
-```
-`backend/config.py` automatically uses `data_lite/` when present and falls back to `data/` otherwise.
-
----
-
 ## Quick Start
 
 ### Prerequisites
@@ -113,8 +99,7 @@ ATC-SIM/
 │   └── src/
 │       ├── components/   # RadarScope, VerticalProfile, FlightStrips, CommsConsole, Modals
 │       └── utils/        # Experimental Voice R/T (TTS + STT) parser
-├── scripts/
-│   └── build_data_lite.py
+├── data_lite/            # Bundled Parquet airspace, navaid, OpenAP & flight datasets
 ├── screenshots/
 └── tests/
 ```
