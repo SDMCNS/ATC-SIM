@@ -8,6 +8,7 @@ import {
   SimAircraft,
   TextSize,
   WeatherCell,
+  WhatIfClearance,
 } from "../types";
 
 interface Props {
@@ -17,7 +18,9 @@ interface Props {
   weatherCells: WeatherCell[];
   simTimeSec: number;
   selectedFlightId: string | null;
+  ltcdFlightId?: string | null;
   hoveredRequest?: PilotRequest | null;
+  whatIfClearance?: WhatIfClearance | null;
   onSelectFlight: (fid: string | null) => void;
   onSelectFix?: (fixIdent: string) => void;
   ptlMinutes: number;
@@ -177,7 +180,9 @@ export const RadarScope: React.FC<Props> = ({
   weatherCells,
   simTimeSec,
   selectedFlightId,
+  ltcdFlightId,
   hoveredRequest,
+  whatIfClearance,
   onSelectFlight,
   onSelectFix,
   ptlMinutes,
@@ -197,13 +202,16 @@ export const RadarScope: React.FC<Props> = ({
   const [center, setCenter] = useState<LatLon>(activeSector.center);
   const [pxPerNm, setPxPerNm] = useState<number>(3.4);
   const [hoveredFlightId, setHoveredFlightId] = useState<string | null>(null);
+  const [labelOffsets, setLabelOffsets] = useState<Record<string, { dx: number; dy: number }>>({});
   const [dragging, setDragging] = useState<{
-    mode: "PAN" | "QDM";
+    mode: "PAN" | "QDM" | "LABEL";
     startX: number;
     startY: number;
     origCenter: LatLon;
     qdmStart?: LatLon;
     qdmEnd?: LatLon;
+    flightId?: string;
+    origOffset?: { dx: number; dy: number };
   } | null>(null);
 
   useEffect(() => {
@@ -317,6 +325,53 @@ export const RadarScope: React.FC<Props> = ({
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+
+    // TMA Runway & Extended ILS Localizer Cone
+    if (activeSector.sector_type === "TMA" && activeSector.runway_heading !== undefined && activeSector.runway_heading !== null) {
+      const rwyHdg = activeSector.runway_heading;
+      const appBrg = (rwyHdg + 180) % 360;
+      const r1 = destinationPoint(activeSector.center.lat, activeSector.center.lon, rwyHdg, 1.2);
+      const r2 = destinationPoint(activeSector.center.lat, activeSector.center.lon, appBrg, 1.2);
+      const rp1 = toScreen(r1.lat, r1.lon, w, h);
+      const rp2 = toScreen(r2.lat, r2.lon, w, h);
+
+      // Runway strip
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(rp1.x, rp1.y);
+      ctx.lineTo(rp2.x, rp2.y);
+      ctx.stroke();
+
+      // Extended ILS centerline (16 NM) & localizer cone (+/- 3 deg)
+      const ilsEnd = destinationPoint(activeSector.center.lat, activeSector.center.lon, appBrg, 16.0);
+      const ilsLeft = destinationPoint(activeSector.center.lat, activeSector.center.lon, (appBrg - 3 + 360) % 360, 16.0);
+      const ilsRight = destinationPoint(activeSector.center.lat, activeSector.center.lon, (appBrg + 3) % 360, 16.0);
+      const pEnd = toScreen(ilsEnd.lat, ilsEnd.lon, w, h);
+      const pL = toScreen(ilsLeft.lat, ilsLeft.lon, w, h);
+      const pR = toScreen(ilsRight.lat, ilsRight.lon, w, h);
+
+      ctx.fillStyle = "rgba(56, 189, 248, 0.08)";
+      ctx.beginPath();
+      ctx.moveTo(rp2.x, rp2.y);
+      ctx.lineTo(pL.x, pL.y);
+      ctx.lineTo(pR.x, pR.y);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(rp2.x, rp2.y);
+      ctx.lineTo(pEnd.x, pEnd.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = "#38bdf8";
+      ctx.font = fpx(9);
+      ctx.fillText(`ILS RWY (${Math.round(rwyHdg).toString().padStart(3, "0")}°)`, pEnd.x + 4, pEnd.y);
+    }
 
     // SUAs
     for (const sua of airspace.suas) {
@@ -483,9 +538,10 @@ export const RadarScope: React.FC<Props> = ({
       ctx.lineWidth = isSelected ? 2 : 1.5;
       ctx.strokeRect(pt.x - 4, pt.y - 4, 8, 8);
 
-      // Leader line + Data block
-      const bx = pt.x + 14;
-      const by = pt.y - 16;
+      // Leader line + Draggable Data block
+      const off = labelOffsets[ac.flight_id] || { dx: 14, dy: -16 };
+      const bx = pt.x + off.dx;
+      const by = pt.y + off.dy;
       ctx.strokeStyle = pal.leader;
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -737,6 +793,189 @@ export const RadarScope: React.FC<Props> = ({
       }
     }
 
+    // Long-Term Conflict Detection (LTCD) 15-min Trajectory & Crossing Traffic
+    const ltcdAc = ltcdFlightId
+      ? aircraft.find((a) => a.flight_id === ltcdFlightId && a.control_state !== "EXITED")
+      : null;
+
+    if (ltcdAc) {
+      const getBrg = (a: SimAircraft) => {
+        if (a.cleared_heading !== undefined && a.cleared_heading !== null) return a.cleared_heading;
+        if (a.cleared_direct_fix) {
+          const fx = airspace.fixes.find((f) => f.ident === a.cleared_direct_fix);
+          if (fx) return bearingDeg({ lat: a.lat, lon: a.lon }, { lat: fx.lat, lon: fx.lon });
+        }
+        return a.heading_deg;
+      };
+      const projFl = (a: SimAircraft, tSec: number) => {
+        const raw = a.fl + (a.vs_fpm / 100) * (tSec / 60);
+        if (a.vs_fpm > 0) return Math.min(a.cleared_fl, raw);
+        if (a.vs_fpm < 0) return Math.max(a.cleared_fl, raw);
+        return a.fl;
+      };
+
+      const targetBrg = getBrg(ltcdAc);
+      const startPt = toScreen(ltcdAc.lat, ltcdAc.lon, w, h);
+      const endPos = destinationPoint(ltcdAc.lat, ltcdAc.lon, targetBrg, (ltcdAc.gs_kts * 900) / 3600);
+      const endPt = toScreen(endPos.lat, endPos.lon, w, h);
+
+      // Draw target 15-min trajectory
+      ctx.strokeStyle = "#facc15";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(startPt.x, startPt.y);
+      ctx.lineTo(endPt.x, endPt.y);
+      ctx.stroke();
+
+      // Minute ticks (3m, 6m, 9m, 12m, 15m)
+      ctx.fillStyle = "#fde047";
+      ctx.font = fpx(9);
+      for (const mins of [3, 6, 9, 12, 15]) {
+        const mp = destinationPoint(ltcdAc.lat, ltcdAc.lon, targetBrg, (ltcdAc.gs_kts * (mins * 60)) / 3600);
+        const spt = toScreen(mp.lat, mp.lon, w, h);
+        ctx.beginPath();
+        ctx.arc(spt.x, spt.y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillText(`${mins}m`, spt.x + 4, spt.y - 3);
+      }
+
+      // Check every other active aircraft for crossing / close approach within 15 min (10 NM)
+      for (const other of aircraft) {
+        if (other.flight_id === ltcdAc.flight_id || other.control_state === "EXITED") continue;
+        const oBrg = getBrg(other);
+        let bestT = -1;
+        let bestH = 999;
+        let bestV = 99999;
+        let bestPosA: LatLon | null = null;
+        let bestPosB: LatLon | null = null;
+
+        for (let t = 30; t <= 900; t += 30) {
+          const pA = destinationPoint(ltcdAc.lat, ltcdAc.lon, targetBrg, (ltcdAc.gs_kts * t) / 3600);
+          const pB = destinationPoint(other.lat, other.lon, oBrg, (other.gs_kts * t) / 3600);
+          const hDist = haversineNm(pA, pB);
+          const vDist = Math.abs(projFl(ltcdAc, t) - projFl(other, t)) * 100;
+          if (hDist < bestH) {
+            bestH = hDist;
+            bestV = vDist;
+            bestT = t;
+            bestPosA = pA;
+            bestPosB = pB;
+          }
+        }
+
+        if (bestH <= 12.0 && bestPosA && bestPosB) {
+          const oStart = toScreen(other.lat, other.lon, w, h);
+          const oEndPos = destinationPoint(other.lat, other.lon, oBrg, (other.gs_kts * 900) / 3600);
+          const oEnd = toScreen(oEndPos.lat, oEndPos.lon, w, h);
+
+          // Highlight crossing aircraft trajectory
+          ctx.strokeStyle = bestV < 1200 ? "rgba(239, 68, 68, 0.85)" : "rgba(251, 146, 60, 0.75)";
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([5, 3]);
+          ctx.beginPath();
+          ctx.moveTo(oStart.x, oStart.y);
+          ctx.lineTo(oEnd.x, oEnd.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          const sA = toScreen(bestPosA.lat, bestPosA.lon, w, h);
+          const sB = toScreen(bestPosB.lat, bestPosB.lon, w, h);
+          ctx.strokeStyle = bestV < 1200 ? "#ef4444" : "#fb923c";
+          ctx.beginPath();
+          ctx.moveTo(sA.x, sA.y);
+          ctx.lineTo(sB.x, sB.y);
+          ctx.stroke();
+
+          ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+          ctx.fillRect(sA.x + 6, sA.y - 12, 185, 16);
+          ctx.fillStyle = bestV < 1200 ? "#fca5a5" : "#fdba74";
+          ctx.font = `bold ${fpx(10)}`;
+          const m = Math.floor(bestT / 60);
+          const s = bestT % 60;
+          ctx.fillText(
+            `LTCD ${other.callsign} ${m}m${String(s).padStart(2, "0")}s (${bestH.toFixed(1)}NM/${Math.round(bestV)}ft)`,
+            sA.x + 9,
+            sA.y - 1
+          );
+        }
+      }
+    }
+
+    // Clearance "What-If" Trial Probe
+    if (whatIfClearance) {
+      const wAc = aircraft.find(
+        (a) => a.flight_id === whatIfClearance.flight_id && a.control_state !== "EXITED"
+      );
+      if (
+        wAc &&
+        (whatIfClearance.heading_deg !== undefined ||
+          whatIfClearance.direct_fix ||
+          whatIfClearance.target_fl !== undefined)
+      ) {
+        const acPt = toScreen(wAc.lat, wAc.lon, w, h);
+        let trialBrg = wAc.heading_deg;
+        let trialEnd: LatLon = destinationPoint(wAc.lat, wAc.lon, trialBrg, (wAc.gs_kts * 8) / 60);
+
+        if (whatIfClearance.heading_deg !== undefined) {
+          trialBrg = whatIfClearance.heading_deg;
+          trialEnd = destinationPoint(wAc.lat, wAc.lon, trialBrg, (wAc.gs_kts * 8) / 60);
+        } else if (whatIfClearance.direct_fix) {
+          const fx = airspace.fixes.find((f) => f.ident === whatIfClearance.direct_fix);
+          if (fx) {
+            trialBrg = bearingDeg({ lat: wAc.lat, lon: wAc.lon }, { lat: fx.lat, lon: fx.lon });
+            trialEnd = { lat: fx.lat, lon: fx.lon };
+          }
+        }
+
+        const endPt = toScreen(trialEnd.lat, trialEnd.lon, w, h);
+        ctx.strokeStyle = "#ec4899";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(acPt.x, acPt.y);
+        ctx.lineTo(endPt.x, endPt.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const targetFl = whatIfClearance.target_fl ?? wAc.cleared_fl;
+        let trialConflict = false;
+        for (let t = 15; t <= 360; t += 15) {
+          const pA = destinationPoint(wAc.lat, wAc.lon, trialBrg, (wAc.gs_kts * t) / 3600);
+          const flA =
+            wAc.fl < targetFl
+              ? Math.min(targetFl, wAc.fl + 18 * (t / 60))
+              : wAc.fl > targetFl
+              ? Math.max(targetFl, wAc.fl - 20 * (t / 60))
+              : wAc.fl;
+
+          for (const other of aircraft) {
+            if (other.flight_id === wAc.flight_id || other.control_state === "EXITED") continue;
+            const pB = destinationPoint(other.lat, other.lon, other.heading_deg, (other.gs_kts * t) / 3600);
+            const flB = other.fl + (other.vs_fpm / 100) * (t / 60);
+            const hD = haversineNm(pA, pB);
+            const vD = Math.abs(flA - flB) * 100;
+            if (hD < sepNm && vD < 1000) {
+              trialConflict = true;
+              const cPt = toScreen(pA.lat, pA.lon, w, h);
+              ctx.fillStyle = "#ef4444";
+              ctx.font = `bold ${fpx(11)}`;
+              ctx.fillText(`✕ TRIAL LOS ${other.callsign} (${t}s)`, cPt.x + 8, cPt.y);
+              break;
+            }
+          }
+          if (trialConflict) break;
+        }
+
+        ctx.fillStyle = trialConflict ? "#f87171" : "#f472b6";
+        ctx.font = `bold ${fpx(10)}`;
+        ctx.fillText(
+          trialConflict ? "TRIAL: CONFLICT!" : `TRIAL: CLEAR (FL${targetFl})`,
+          endPt.x + 6,
+          endPt.y - 4
+        );
+      }
+    }
+
     // QDM Ruler overlay
     if (dragging?.mode === "QDM" && dragging.qdmStart && dragging.qdmEnd) {
       const p1 = toScreen(dragging.qdmStart.lat, dragging.qdmStart.lon, w, h);
@@ -771,8 +1010,11 @@ export const RadarScope: React.FC<Props> = ({
     weatherCells,
     simTimeSec,
     selectedFlightId,
+    ltcdFlightId,
     hoveredFlightId,
     hoveredRequest,
+    whatIfClearance,
+    labelOffsets,
     center,
     pxPerNm,
     ptlMinutes,
@@ -805,12 +1047,28 @@ export const RadarScope: React.FC<Props> = ({
       return;
     }
 
-    // Check aircraft hit
+    // Check aircraft target hit
     for (const ac of aircraft) {
       if (ac.control_state === "EXITED") continue;
       const pt = toScreen(ac.lat, ac.lon, canvas.width, canvas.height);
       if (Math.hypot(pt.x - x, pt.y - y) <= 16) {
         onSelectFlight(ac.flight_id);
+        return;
+      }
+      // Check data block hit -> drag label
+      const off = labelOffsets[ac.flight_id] || { dx: 14, dy: -16 };
+      const bx = pt.x + off.dx;
+      const by = pt.y + off.dy;
+      if (x >= bx - 4 && x <= bx + 120 && y >= by - 12 && y <= by + 28) {
+        onSelectFlight(ac.flight_id);
+        setDragging({
+          mode: "LABEL",
+          startX: x,
+          startY: y,
+          origCenter: center,
+          flightId: ac.flight_id,
+          origOffset: off,
+        });
         return;
       }
     }
@@ -856,6 +1114,13 @@ export const RadarScope: React.FC<Props> = ({
         lat: dragging.origCenter.lat + dyNm / NM_PER_DEG_LAT,
         lon: dragging.origCenter.lon - dxNm / (NM_PER_DEG_LAT * cosLat),
       });
+    } else if (dragging.mode === "LABEL" && dragging.flightId && dragging.origOffset) {
+      const fid = dragging.flightId;
+      const orig = dragging.origOffset;
+      setLabelOffsets((prev) => ({
+        ...prev,
+        [fid]: { dx: orig.dx + (x - dragging.startX), dy: orig.dy + (y - dragging.startY) },
+      }));
     } else if (dragging.mode === "QDM") {
       const ll = toLatLon(x, y, canvasRef.current.width, canvasRef.current.height);
       setDragging({ ...dragging, qdmEnd: ll });
@@ -870,12 +1135,28 @@ export const RadarScope: React.FC<Props> = ({
     setPxPerNm((prev) => Math.max(0.8, Math.min(20.0, prev * factor)));
   };
 
+  const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    if (!canvasRef.current || !onSelectFix) return;
+    const rect = canvasRef.current.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    for (const fx of airspace.fixes) {
+      const pt = toScreen(fx.lat, fx.lon, canvasRef.current.width, canvasRef.current.height);
+      if (Math.hypot(pt.x - x, pt.y - y) <= 14) {
+        onSelectFix(fx.ident);
+        return;
+      }
+    }
+  };
+
   return (
     <canvas
       ref={canvasRef}
       onMouseDown={handleMouseDown}
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
+      onContextMenu={handleContextMenu}
       onMouseLeave={() => {
         handleMouseUp();
         setHoveredFlightId(null);

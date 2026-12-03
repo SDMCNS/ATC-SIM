@@ -101,6 +101,18 @@ export const FplPane: React.FC<Props> = ({ aircraft }) => {
               {fpl.copx_actual ? `${fpl.copx_actual}@${fpl.copx_fl_actual}` : "Active"}
             </td>
           </tr>
+          <tr>
+            <td className="px-1.5 py-0.5 text-slate-400">GS</td>
+            <td className="px-1.5 py-0.5 text-violet-300">
+              {fpl.planned_gs_kts ?? Math.round(aircraft.tas_kts)}kt
+            </td>
+            <td className="px-1.5 py-0.5 text-emerald-300 font-bold">
+              {fpl.assigned_gs_label ?? "STD"}
+            </td>
+            <td className="px-1.5 py-0.5 text-cyan-300 font-bold">
+              {fpl.actual_gs_kts ?? Math.round(aircraft.gs_kts)}kt
+            </td>
+          </tr>
         </tbody>
       </table>
     </div>

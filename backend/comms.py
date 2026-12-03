@@ -30,6 +30,8 @@ from .performance import get_aircraft_perf, validate_clearance_limits
 
 def _format_cmd(cmd: ClearanceCommand) -> str:
     parts: List[str] = []
+    if cmd.resume_nav:
+        parts.append("RESUME OWN NAV")
     if cmd.direct_fix:
         parts.append(f"DCT {cmd.direct_fix}")
     if cmd.heading_deg is not None:

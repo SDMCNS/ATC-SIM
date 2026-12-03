@@ -206,6 +206,10 @@ class SimEngine:
         return False, "Request not found"
 
     def _apply_command(self, ac: SimAircraft, cmd: ClearanceCommand) -> None:
+        if cmd.resume_nav:
+            ac.cleared_heading = None
+            ac.cleared_direct_fix = ac.exit_fix
+            ac.holding_fix = None
         if cmd.direct_fix:
             ac.cleared_direct_fix = cmd.direct_fix
             ac.cleared_heading = None
@@ -272,14 +276,17 @@ class SimEngine:
     def _advance_aircraft(self, ac: SimAircraft, dt_sec: float) -> None:
         perf = get_aircraft_perf(ac.ac_type)
 
-        # Lateral target heading
-        if ac.holding_fix:
-            target_hdg = (ac.heading_deg + 45.0 * dt_sec / 15.0) % 360.0
-        elif ac.cleared_heading is not None:
+        # Lateral target heading (no circling: auto-sequence from intermediate DCT fix to exit)
+        if ac.cleared_heading is not None:
             target_hdg = ac.cleared_heading
         elif ac.cleared_direct_fix and ac.cleared_direct_fix in self.fix_lookup:
             fx = self.fix_lookup[ac.cleared_direct_fix]
-            target_hdg = initial_bearing_deg(ac.lat, ac.lon, fx.lat, fx.lon)
+            d_fix = haversine_nm(ac.lat, ac.lon, fx.lat, fx.lon)
+            if ac.cleared_direct_fix != ac.exit_fix and d_fix <= 3.0:
+                ac.cleared_direct_fix = ac.exit_fix
+                target_hdg = initial_bearing_deg(ac.lat, ac.lon, ac.exit_lat, ac.exit_lon)
+            else:
+                target_hdg = initial_bearing_deg(ac.lat, ac.lon, fx.lat, fx.lon)
         else:
             target_hdg = initial_bearing_deg(ac.lat, ac.lon, ac.exit_lat, ac.exit_lon)
 
@@ -340,6 +347,13 @@ class SimEngine:
         if ac.fpl is not None and ac.control_state != ControlState.EXITED:
             ac.fpl.actual_fl = int(round(ac.fl))
             ac.fpl.assigned_fl = ac.cleared_fl
+            ac.fpl.actual_gs_kts = int(round(ac.gs_kts))
+            if ac.cleared_ias is not None:
+                ac.fpl.assigned_gs_label = f"{ac.cleared_ias}kt"
+            elif ac.cleared_mach is not None:
+                ac.fpl.assigned_gs_label = f"M{ac.cleared_mach:.2f}"
+            else:
+                ac.fpl.assigned_gs_label = "STD"
         if int(self.sim_time_sec) % 10 == 0:
             ac.trail.append(LatLon(lat=round(new_lat, 4), lon=round(new_lon, 4)))
             if len(ac.trail) > 30:

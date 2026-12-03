@@ -1,12 +1,14 @@
 import React from "react";
-import { AlertTriangle, ArrowRight, Check, Mic, Send } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, Crosshair, Mic, Send } from "lucide-react";
 import { ConflictAlert, SimAircraft } from "../types";
 
 interface Props {
   aircraft: SimAircraft[];
   conflicts: ConflictAlert[];
   selectedFlightId: string | null;
+  ltcdFlightId?: string | null;
   onSelectFlight: (fid: string) => void;
+  onToggleLtcd?: (fid: string) => void;
   onAccept: (fid: string) => void;
   onHandoff: (fid: string) => void;
   voiceRtEnabled?: boolean;
@@ -18,7 +20,9 @@ export const FlightStrips: React.FC<Props> = ({
   aircraft,
   conflicts,
   selectedFlightId,
+  ltcdFlightId,
   onSelectFlight,
+  onToggleLtcd,
   onAccept,
   onHandoff,
   voiceRtEnabled,
@@ -127,6 +131,23 @@ export const FlightStrips: React.FC<Props> = ({
           </span>
 
           <div className="flex items-center gap-1">
+            {onToggleLtcd && ac.control_state !== "EXITED" && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleLtcd(ac.flight_id);
+                }}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-bold flex items-center gap-0.5 ${
+                  ltcdFlightId === ac.flight_id
+                    ? "bg-yellow-400 text-slate-950"
+                    : "bg-slate-800 hover:bg-slate-700 text-yellow-300"
+                }`}
+                title="Long-Term Conflict Detection (15m trajectory & crossing traffic)"
+              >
+                <Crosshair className="w-2.5 h-2.5" /> LTCD
+              </button>
+            )}
+
             {voiceRtEnabled && onPttClick && ac.control_state !== "EXITED" && (
               <button
                 onClick={(e) => {

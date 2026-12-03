@@ -109,14 +109,17 @@ def build_fir_sectors(fir_id: str) -> Tuple[Polygon, List[Sector3D]]:
         ("SE", box(cx, miny - 1, maxx + 1, cy)),
     ]
 
-    # Determine vertical layers
+    # Determine vertical layers: Low Level (FL195-245) and Upper (FL245-660)
     capped_max = min(max_fl, 660)
-    if min_fl < 195 and capped_max > 280:
-        bands = [("LOW", 100, 245), ("HIGH", 245, 660)]
-    elif min_fl >= 195 and capped_max > 380:
-        bands = [("HIGH", min_fl, 345), ("UPPER", 345, 660)]
+    bands: List[Tuple[str, int, int]] = []
+    if min_fl < 245 and capped_max >= 245:
+        bands.append(("LOW", max(195, min_fl), 245))
+        if capped_max > 245:
+            bands.append(("UPPER", 245, capped_max))
+    elif min_fl >= 245:
+        bands.append(("UPPER", min_fl, capped_max))
     else:
-        bands = [("MAIN", max(50, min_fl), capped_max)]
+        bands.append(("LOW", max(50, min_fl), capped_max))
 
     sectors: List[Sector3D] = []
     sector_polys: Dict[str, Polygon] = {}
@@ -142,8 +145,8 @@ def build_fir_sectors(fir_id: str) -> Tuple[Polygon, List[Sector3D]]:
             )
             sector_polys[sid] = clipped
 
-    # Add TMAs for top 2 large scheduled-service airports inside the FIR
-    if min_fl <= 145:
+    # Add TMAs (FL000-195) for top 2 large scheduled-service airports inside the FIR
+    if min_fl <= 195:
         ap_df = load_airports()
         rwy_df = load_runways()
         cand = ap_df[
@@ -169,10 +172,10 @@ def build_fir_sectors(fir_id: str) -> Tuple[Polygon, List[Sector3D]]:
                 Sector3D(
                     sector_id=sid,
                     fir_id=fir_id,
-                    name=f"{ident} TMA (FL000-145)",
+                    name=f"{ident} TMA APP/DEP (FL000-195)",
                     sector_type=SectorType.TMA,
                     min_fl=0,
-                    max_fl=145,
+                    max_fl=195,
                     polygon=_poly_to_latlons(tma_poly),
                     center=LatLon(lat=float(ap["lat"]), lon=float(ap["lon"])),
                     airport_ident=ident,
@@ -211,7 +214,7 @@ def build_airspace_environment(
     if active_sector_id and any(s.sector_id == active_sector_id for s in sectors):
         chosen_id = active_sector_id
     else:
-        preferred = [s for s in sectors if "_HIGH" in s.sector_id or "_MAIN" in s.sector_id]
+        preferred = [s for s in sectors if "_UPPER" in s.sector_id] or [s for s in sectors if "_LOW" in s.sector_id]
         chosen_id = (preferred[0] if preferred else sectors[0]).sector_id
     minx, miny, maxx, maxy = fir_poly.bounds
     pad = 1.2

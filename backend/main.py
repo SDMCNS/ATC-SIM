@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Dict, Optional
 import uuid
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -128,6 +128,29 @@ def update_control(session_id: str, body: ControlUpdate):
     if body.speed_multiplier is not None:
         eng.speed_multiplier = max(1, min(8, body.speed_multiplier))
     return {"ok": True, "snapshot": eng.snapshot().model_dump()}
+
+
+@app.post("/api/voice/transcribe")
+async def transcribe_voice(audio: UploadFile = File(...)):
+    """Optional offline STT endpoint (uses faster-whisper or vosk if installed)."""
+    raw = await audio.read()
+    if not raw:
+        return {"ok": False, "transcript": "", "error": "Empty audio"}
+    try:
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=True) as tmp:
+            tmp.write(raw)
+            tmp.flush()
+            try:
+                from faster_whisper import WhisperModel  # type: ignore
+                model = WhisperModel("tiny.en", device="cpu", compute_type="int8")
+                segments, _ = model.transcribe(tmp.name)
+                text = " ".join(s.text for s in segments).strip()
+                return {"ok": bool(text), "transcript": text, "error": None if text else "No speech detected"}
+            except ImportError:
+                return {"ok": False, "transcript": "", "error": "Offline STT model not installed (using browser/phrase bar)"}
+    except Exception as e:
+        return {"ok": False, "transcript": "", "error": str(e)}
 
 
 @app.websocket("/ws/{session_id}")

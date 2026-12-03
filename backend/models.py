@@ -136,6 +136,7 @@ class ClearanceCommand(BaseModel):
     target_ias: Optional[int] = None
     target_mach: Optional[float] = None
     hold_fix: Optional[str] = None
+    resume_nav: bool = False
 
 
 class PendingUplink(BaseModel):
@@ -213,6 +214,9 @@ class FPLData(BaseModel):
     copx_fl_planned: int = 340
     copx_actual: Optional[str] = None
     copx_fl_actual: Optional[int] = None
+    planned_gs_kts: int = 440
+    assigned_gs_label: str = "STD"
+    actual_gs_kts: int = 440
     route_string: str = ""
 
 
@@ -258,6 +262,7 @@ class SimAircraft(BaseModel):
     exit_lon: float = 0.0
     exit_fl: int = 300
     planned_route: List[Waypoint4D] = Field(default_factory=list)
+    dct_options: List[str] = Field(default_factory=list)
     fpl: Optional[FPLData] = None
 
     # Efficiency tracking
@@ -296,6 +301,8 @@ class ScoreBreakdown(BaseModel):
     player_total_nm: float = 0.0
     actual_benchmark_nm: float = 0.0
     planned_benchmark_nm: float = 0.0
+    fuel_saved_kg: float = 0.0
+    co2_saved_kg: float = 0.0
     efficiency_vs_actual_pct: float = 100.0
     flights_handled: int = 0
     cpdlc_count: int = 0

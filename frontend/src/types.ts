@@ -102,6 +102,9 @@ export interface FPLData {
   copx_fl_planned: number;
   copx_actual?: string | null;
   copx_fl_actual?: number | null;
+  planned_gs_kts?: number;
+  assigned_gs_label?: string;
+  actual_gs_kts?: number;
   route_string: string;
 }
 
@@ -145,6 +148,7 @@ export interface SimAircraft {
   actual_sector_dist_nm: number;
   exit_time_sec?: number | null;
   planned_route?: { lat: number; lon: number; fl: number; time_sec: number }[];
+  dct_options?: string[];
   fpl?: FPLData | null;
   trail: LatLon[];
 }
@@ -207,6 +211,13 @@ export interface WeatherCell {
   top_fl: number;
 }
 
+export interface WhatIfClearance {
+  flight_id: string;
+  heading_deg?: number;
+  direct_fix?: string;
+  target_fl?: number;
+}
+
 export interface ScoreBreakdown {
   total_score: number;
   direct_routing_bonus: number;
@@ -221,6 +232,8 @@ export interface ScoreBreakdown {
   player_total_nm: number;
   actual_benchmark_nm: number;
   planned_benchmark_nm: number;
+  fuel_saved_kg?: number;
+  co2_saved_kg?: number;
   efficiency_vs_actual_pct: number;
   flights_handled: number;
   cpdlc_count: number;

@@ -6,6 +6,7 @@ import {
   PilotRequest,
   ReadbackEvent,
   SimAircraft,
+  WhatIfClearance,
 } from "../types";
 
 interface Props {
@@ -25,10 +26,12 @@ interface Props {
     target_fl?: number;
     target_ias?: number;
     hold_fix?: string;
+    resume_nav?: boolean;
   }) => void;
   onCorrectReadback: (readbackId: string) => void;
   onResolveRequest: (requestId: string, approve: boolean) => void;
   onHoverRequest?: (req: PilotRequest | null) => void;
+  onWhatIfChange?: (w: WhatIfClearance | null) => void;
   expertVoiceMode?: boolean;
 }
 
@@ -45,6 +48,7 @@ export const CommsConsole: React.FC<Props> = ({
   onCorrectReadback,
   onResolveRequest,
   onHoverRequest,
+  onWhatIfChange,
   expertVoiceMode = false,
 }) => {
   const [channel, setChannel] = useState<CommChannel>("CPDLC");
@@ -62,6 +66,20 @@ export const CommsConsole: React.FC<Props> = ({
       setChannel("VOICE");
     }
   }, [selectedAc?.flight_id]);
+
+  useEffect(() => {
+    if (!onWhatIfChange) return;
+    if (!selectedAc || (!directFix.trim() && !heading.trim() && !targetFl.trim())) {
+      onWhatIfChange(null);
+      return;
+    }
+    onWhatIfChange({
+      flight_id: selectedAc.flight_id,
+      direct_fix: directFix.trim() ? directFix.trim().toUpperCase() : undefined,
+      heading_deg: heading.trim() ? Number(heading) : undefined,
+      target_fl: targetFl.trim() ? Number(targetFl) : undefined,
+    });
+  }, [selectedAc?.flight_id, directFix, heading, targetFl]);
 
   const voiceBusy = simTimeSec < voiceBusyUntil;
 
@@ -213,13 +231,18 @@ export const CommsConsole: React.FC<Props> = ({
         </div>
 
         <div className="grid grid-cols-2 gap-1.5 text-xs">
-          <input
-            type="text"
-            placeholder="DCT Fix (e.g. LAM)"
+          <select
             value={directFix}
             onChange={(e) => setDirectFix(e.target.value)}
-            className="bg-[#060a10] border border-slate-700 rounded px-2 py-1 text-slate-100 placeholder:text-slate-600"
-          />
+            className="bg-[#060a10] border border-slate-700 rounded px-2 py-1 text-slate-100"
+          >
+            <option value="">DCT Fix (±25 NM)...</option>
+            {(selectedAc?.dct_options || (selectedAc ? [selectedAc.exit_fix] : [])).map((fx) => (
+              <option key={fx} value={fx}>
+                {fx === selectedAc?.exit_fix ? `${fx} (EXIT)` : fx}
+              </option>
+            ))}
+          </select>
           <input
             type="number"
             placeholder="HDG (0-359)"
@@ -245,13 +268,32 @@ export const CommsConsole: React.FC<Props> = ({
 
         <div className="flex gap-1.5">
           {selectedAc && (
-            <button
-              type="button"
-              onClick={() => setDirectFix(selectedAc.exit_fix)}
-              className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-cyan-300"
-            >
-              DCT {selectedAc.exit_fix}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setDirectFix(selectedAc.exit_fix)}
+                className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-cyan-300"
+              >
+                DCT {selectedAc.exit_fix}
+              </button>
+              <button
+                type="button"
+                disabled={channel === "VOICE" && voiceBusy}
+                onClick={() => {
+                  onIssueClearance({
+                    flight_id: selectedAc.flight_id,
+                    channel,
+                    resume_nav: true,
+                  });
+                  setHeading("");
+                  setDirectFix("");
+                }}
+                className="px-2 py-1 rounded bg-emerald-900/70 hover:bg-emerald-800 text-[10px] text-emerald-200 font-bold"
+                title="Cancel heading vector and resume navigation to exit"
+              >
+                RESUME NAV
+              </button>
+            </>
           )}
           <button
             type="submit"

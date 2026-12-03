@@ -33,26 +33,28 @@ Built-in reference modal explaining target colors, data blocks, airspace layers,
 ## Key Features
 
 - **3D Sector & TMA Control**:
-  - Dynamically partitions any FIR (`EGTTFIR`, `EGTTUIR`, `EHAAFIR`, `LFFFUIR`, `EDGGFIR`, `LOVVFIR`, `EBURUIR`, `LIMMUIR`) into lateral quadrants × vertical FL bands plus airport-centered TMAs.
+  - Dynamically partitions any FIR (`EGTTFIR`, `EGTTUIR`, `EHAAFIR`, `LFFFUIR`, `EDGGFIR`, `LOVVFIR`, `EBURUIR`, `LIMMUIR`) into **Low (`FL195–245`)**, **Upper (`FL245–660`)**, and **TMA APP/DEP (`FL000–195`)** sectors with rendered runways and extended ILS localizer cones.
   - Supports **Internal Sector-to-Sector / TMA Handoffs** and **External FIR Boundary Handoffs** with strict LOA exit profiles.
+  - Intermediate `DCT` clearances (via a ±25 NM route-filtered dropdown or right-clicking a fix) auto-sequence to the aircraft's planned exit; **`RESUME NAV`** cancels heading vectors.
   - Exited aircraft continue flying past the boundary and gracefully fade out over 60 seconds.
 - **Shift Handover & Timed Sessions**:
   - Configure session length (`10`–`45` minutes) at setup.
   - Scenarios start **paused** with a pre-populated shift handover color-coded by status: **Needs Attention (`ATTN`)**, **On Course (`ON CRS`)**, and **Inbound (`INBOUND`)**.
 - **Planned vs. Actual Benchmarking**:
-  - Scenarios are generated from `flights_planned.parquet` and scored against the real-world flown distances in `flights_actual.parquet` (`Efficiency %` and Direct Routing Bonus).
+  - Scenarios are generated from `flights_planned.parquet` and scored against real-world flown distances in `flights_actual.parquet`, including **Fuel Saved (kg)**, **CO₂ Saved (kg)**, and a per-flight post-session track comparison table.
   - Scenario generation validates a 3-minute SUA-free initial corridor so no flight spawns in an unavoidable violation.
 - **CPDLC vs. Voice & Readback Errors**:
   - **CPDLC**: Low score penalty, 100% clear, **15–60s execution lead time**.
   - **Voice (R/T)**: Higher penalty, **3s fast reaction**, optional frequency blocking, and **pilot readback errors** — catch and correct misread clearances before they take effect, or the aircraft flies the wrong clearance.
-- **3D Separation, MTCD & Safety**:
+- **3D Separation, MTCD, LTCD & Safety**:
   - **5-minute MTCD** projects flights (clamped to their assigned `cleared_fl`) and highlights pairs projected to come within **separation minima + 10%** (`5.5 NM` & `1,100 ft` RVSM / `2,200 ft` non-RVSM) in the sidebar strips, 3D vertical profile, and HUD.
+  - **15-minute LTCD** button on each flight strip highlights the aircraft's future trajectory and any crossing traffic.
   - **2-minute STCA** urgent alerts; any simultaneous Loss of Separation (`5 NM` en-route / `3 NM` TMA **AND** `1,000 ft` vertical, or `2,000 ft` for non-RVSM flights) or active SUA penetration deducts **500 points** and raises a **SEPARATION LOST** flag in the HUD and debrief.
-- **Mouse-Over Previews**:
-  - Hovering an aircraft shows its **Filed/Planned Path**, **Approved/Active Path**, and **6-minute predicted conflicts / SUA penetrations**.
-  - Hovering a **Pilot Request** previews the requested path and any predicted conflicts before you approve it.
+- **Controller Ergonomics & Previews**:
+  - **What-If Clearance Probe**: Typing a `FL`, `HDG`, or selecting a `DCT` fix previews the trial trajectory and potential conflicts before transmitting.
+  - **Draggable Data Blocks** to declutter busy sectors, **Right-Click Fix** for instant `DCT`, and **Keyboard Shortcuts** (`Space` Pause/Play, `1/2/3` Speed, `Q` QDM, `H` Halos, `A` Accept, `T` Handoff).
 - **Experimental Voice R/T (TTS + STT)**:
-  - Optional Push-To-Talk (`PTT`) per-strip microphone input (with automatic phraseology bar fallback if browser cloud STT is unavailable) + Web Speech API pilot readbacks, plus **Expert Mode** (hides voice text logs so you rely on audio).
+  - Optional Push-To-Talk (`PTT`) per-strip microphone input (with optional `/api/voice/transcribe` offline STT hook + automatic phraseology bar fallback) + Web Speech API pilot readbacks, plus **Expert Mode** (audio-only voice).
 
 ---
 

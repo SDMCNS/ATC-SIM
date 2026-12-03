@@ -104,7 +104,9 @@ export const SetupModal: React.FC<Props> = ({ onStart, loading }) => {
       .then((d) => {
         const list: Sector3D[] = d.sectors || [];
         setSectors(list);
-        const pref = list.find((s) => s.sector_id.includes("_HIGH") || s.sector_id.includes("_MAIN"));
+        const pref =
+          list.find((s) => s.sector_id.includes("_UPPER")) ||
+          list.find((s) => s.sector_id.includes("_LOW"));
         setSectorId((pref || list[0])?.sector_id || "");
       })
       .catch(() => {});

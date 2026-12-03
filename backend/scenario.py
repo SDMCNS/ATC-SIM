@@ -62,6 +62,33 @@ def _nearest_fix_name(lat: float, lon: float, fixes: List[NavFix], fallback: str
     return best_name
 
 
+def _fixes_near_route(
+    planned_wps: List[Waypoint4D],
+    fixes: List[NavFix],
+    exit_fix_name: str,
+    max_dist_nm: float = 25.0,
+) -> List[str]:
+    """Return unique nav fix idents within `max_dist_nm` of the planned route, ordered along it."""
+    if not planned_wps:
+        return [exit_fix_name]
+    start = planned_wps[0]
+    scored: List[Tuple[float, str]] = []
+    seen: set[str] = set()
+    for fx in fixes:
+        if fx.ident in seen:
+            continue
+        min_d = min(haversine_nm(fx.lat, fx.lon, wp.lat, wp.lon) for wp in planned_wps)
+        if min_d <= max_dist_nm:
+            seen.add(fx.ident)
+            prog = haversine_nm(start.lat, start.lon, fx.lat, fx.lon)
+            scored.append((prog, fx.ident))
+    scored.sort(key=lambda x: x[0])
+    result = [ident for _, ident in scored[:18]]
+    if exit_fix_name not in result:
+        result.append(exit_fix_name)
+    return result
+
+
 def _find_containing_sector(
     lat: float,
     lon: float,
@@ -355,6 +382,11 @@ def generate_scenario(req: ScenarioRequest) -> Tuple[AirspaceEnvironment, List[S
             for i in range(first_in, last_in + 1)
         ]
 
+        # Ensure exit fix exists in env.fixes so aircraft always sequence cleanly
+        if not any(f.ident == exit_fix_name for f in env.fixes):
+            env.fixes.append(NavFix(ident=exit_fix_name, lat=exit_lat, lon=exit_lon, kind="FIX"))
+        dct_opts = _fixes_near_route(planned_wps, env.fixes, exit_fix_name, max_dist_nm=25.0)
+
         cpdlc_eq = rng.random() >= realism.voice_only_ratio
         rvsm_cap = (not realism.rvsm_enforced) or (rng.random() >= 0.08)
         eq_parts = ["S", "D", "E2", "E3", "F", "G", "I"]
@@ -399,6 +431,9 @@ def generate_scenario(req: ScenarioRequest) -> Tuple[AirspaceEnvironment, List[S
             copn_fl_planned=entry_fl,
             copx_planned=exit_fix_name,
             copx_fl_planned=exit_fl,
+            planned_gs_kts=int(round(ias_mach_to_tas_kts(float(entry_fl), None, None, perf))),
+            assigned_gs_label="STD",
+            actual_gs_kts=int(round(tas)),
             route_string=f"{adep} DCT {entry_fix_name} DCT {exit_fix_name} DCT {ades}",
         )
 
@@ -434,6 +469,7 @@ def generate_scenario(req: ScenarioRequest) -> Tuple[AirspaceEnvironment, List[S
                 exit_lon=exit_lon,
                 exit_fl=exit_fl,
                 planned_route=planned_wps,
+                dct_options=dct_opts,
                 fpl=fpl_data,
                 planned_sector_dist_nm=round(planned_dist, 2),
                 actual_sector_dist_nm=round(actual_dist, 2),

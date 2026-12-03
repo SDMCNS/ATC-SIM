@@ -5,10 +5,11 @@ from typing import List
 
 from .config import DIRECT_ROUTING_PTS_PER_NM
 from .models import ControlState, ScoreBreakdown, SimAircraft
+from .performance import get_aircraft_perf
 
 
 def recompute_score(score: ScoreBreakdown, aircraft: List[SimAircraft]) -> ScoreBreakdown:
-    """Recalculate efficiency metrics and total score across all flights."""
+    """Recalculate efficiency metrics, fuel/CO2 savings, and total score across all flights."""
     exited = [a for a in aircraft if a.control_state == ControlState.EXITED]
     score.flights_handled = len(exited)
 
@@ -22,10 +23,22 @@ def recompute_score(score: ScoreBreakdown, aircraft: List[SimAircraft]) -> Score
         score.efficiency_vs_actual_pct = round((actual_nm / max(0.1, player_nm)) * 100.0, 1)
         nm_saved = max(0.0, actual_nm - player_nm)
         score.direct_routing_bonus = int(round(nm_saved * DIRECT_ROUTING_PTS_PER_NM))
+
+        fuel_saved = 0.0
+        for a in exited:
+            perf = get_aircraft_perf(a.ac_type)
+            saved_i = a.actual_sector_dist_nm - a.distance_flown_nm
+            # Approximate kg/NM burn from OpenAP fuel_c1 (~3.5-8.5 kg/NM)
+            kg_per_nm = max(2.5, min(14.0, perf.fuel_c1 * 4.8))
+            fuel_saved += saved_i * kg_per_nm
+        score.fuel_saved_kg = round(fuel_saved, 1)
+        score.co2_saved_kg = round(fuel_saved * 3.16, 1)
     else:
         score.player_total_nm = 0.0
         score.actual_benchmark_nm = 0.0
         score.planned_benchmark_nm = 0.0
+        score.fuel_saved_kg = 0.0
+        score.co2_saved_kg = 0.0
         score.efficiency_vs_actual_pct = 100.0
         score.direct_routing_bonus = 0
 

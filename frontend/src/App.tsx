@@ -31,6 +31,7 @@ import {
   RealismOptions,
   SimStateSnapshot,
   TextSize,
+  WhatIfClearance,
 } from "./types";
 
 export function App() {
@@ -39,6 +40,7 @@ export function App() {
   const [snapshot, setSnapshot] = useState<SimStateSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [selectedFlightId, setSelectedFlightId] = useState<string | null>(null);
+  const [ltcdFlightId, setLtcdFlightId] = useState<string | null>(null);
   const [prefillFix, setPrefillFix] = useState<string | null>(null);
 
   // Radar HMI toggles
@@ -53,6 +55,7 @@ export function App() {
   const [contrastScheme, setContrastScheme] = useState<ContrastScheme>("normal");
   const [textSize, setTextSize] = useState<TextSize>("md");
   const [hoveredRequest, setHoveredRequest] = useState<PilotRequest | null>(null);
+  const [whatIfClearance, setWhatIfClearance] = useState<WhatIfClearance | null>(null);
   const [voiceRtEnabled, setVoiceRtEnabled] = useState(false);
   const [expertVoiceMode, setExpertVoiceMode] = useState(false);
   const [listeningFlightId, setListeningFlightId] = useState<string | null>(null);
@@ -222,6 +225,36 @@ export function App() {
   const selectedAc =
     snapshot?.aircraft.find((a) => a.flight_id === selectedFlightId) || null;
 
+  // Keyboard shortcuts: Space (Pause/Play), 1/2/3 (Speed), Q (QDM), H (Halos), A (Accept), T (Handoff)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (!sessionId || !snapshot) return;
+
+      if (e.code === "Space") {
+        e.preventDefault();
+        postAction(`/api/sim/${sessionId}/control`, { paused: !snapshot.paused });
+      } else if (e.key === "1") {
+        postAction(`/api/sim/${sessionId}/control`, { speed_multiplier: 1 });
+      } else if (e.key === "2") {
+        postAction(`/api/sim/${sessionId}/control`, { speed_multiplier: 2 });
+      } else if (e.key === "3") {
+        postAction(`/api/sim/${sessionId}/control`, { speed_multiplier: 4 });
+      } else if (e.key.toLowerCase() === "q") {
+        setQdmMode((v) => !v);
+      } else if (e.key.toLowerCase() === "h") {
+        setShowHalos((v) => !v);
+      } else if (e.key.toLowerCase() === "a" && selectedAc?.control_state === "INBOUND") {
+        postAction(`/api/sim/${sessionId}/accept/${selectedAc.flight_id}`);
+      } else if (e.key.toLowerCase() === "t" && selectedAc?.control_state === "CONTROLLED") {
+        postAction(`/api/sim/${sessionId}/handoff/${selectedAc.flight_id}`);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [sessionId, snapshot, selectedAc]);
+
   const formatTime = (sec: number) => {
     const m = Math.floor(sec / 60);
     const s = Math.floor(sec % 60);
@@ -242,6 +275,7 @@ export function App() {
           gameOverReason={snapshot.game_over_reason}
           scenarioComplete={snapshot.scenario_complete}
           score={snapshot.score}
+          aircraft={snapshot.aircraft}
           onRestart={() => {
             setSessionId(null);
             setSnapshot(null);
@@ -450,7 +484,9 @@ export function App() {
                 aircraft={snapshot.aircraft}
                 conflicts={snapshot.conflicts}
                 selectedFlightId={selectedFlightId}
+                ltcdFlightId={ltcdFlightId}
                 onSelectFlight={setSelectedFlightId}
+                onToggleLtcd={(fid) => setLtcdFlightId((prev) => (prev === fid ? null : fid))}
                 onAccept={(fid) => postAction(`/api/sim/${sessionId}/accept/${fid}`)}
                 onHandoff={(fid) => postAction(`/api/sim/${sessionId}/handoff/${fid}`)}
                 voiceRtEnabled={voiceRtEnabled}
@@ -534,7 +570,9 @@ export function App() {
               weatherCells={snapshot.weather_cells}
               simTimeSec={snapshot.sim_time_sec}
               selectedFlightId={selectedFlightId}
+              ltcdFlightId={ltcdFlightId}
               hoveredRequest={hoveredRequest}
+              whatIfClearance={whatIfClearance}
               onSelectFlight={setSelectedFlightId}
               onSelectFix={(ident) => setPrefillFix(ident)}
               ptlMinutes={ptlMinutes}
@@ -578,6 +616,7 @@ export function App() {
                 postAction(`/api/sim/${sessionId}/request/${reqId}`, { approve });
               }}
               onHoverRequest={setHoveredRequest}
+              onWhatIfChange={setWhatIfClearance}
               expertVoiceMode={voiceRtEnabled && expertVoiceMode}
             />
             </div>
