@@ -28,6 +28,23 @@ Built-in reference modal explaining target colors, data blocks, airspace layers,
 
 ![App Legend](screenshots/app%20legend.png)
 
+### Shift Handover & 15-Minute LTCD Trajectory Probe
+Paused shift handover briefing with color-coded `ATTN` / `ON CRS` / `INBOUND` traffic and 15-minute Long-Term Conflict Detection (`LTCD`) trajectory & crossing-traffic highlighting.
+
+![LTCD and Handover Briefing](screenshots/LTCD%20and%20handover%20%20briefing.png)
+
+### 5-Minute MTCD & 2-Minute STCA Conflict Detection
+Real-time Medium-Term and Short-Term Conflict Detection highlighting in the radar scope, flight strips, and 3D vertical profile.
+
+![MTCD and STCA](screenshots/MTCD%20and%20STCA.png)
+
+### Multiplayer FIR Ecosystem (Human + AI Sector Controllers)
+Lead Player and joining players controlling adjacent sectors in the same FIR via Session Code, while AI Controllers staff the remaining sectors.
+
+![Multiplayer Player 1](screenshots/Multiplayer%20Player%201.png)
+
+![Multiplayer Player 2](screenshots/Multiplayer%20Player%202.png)
+
 ---
 
 ## Key Features
@@ -37,6 +54,13 @@ Built-in reference modal explaining target colors, data blocks, airspace layers,
   - Supports **Internal Sector-to-Sector / TMA Handoffs** and **External FIR Boundary Handoffs** with strict LOA exit profiles.
   - Intermediate `DCT` clearances (via a ±25 NM route-filtered dropdown or right-clicking a fix) auto-sequence to the aircraft's planned exit; **`RESUME NAV`** cancels heading vectors.
   - Exited aircraft continue flying past the boundary and gracefully fade out over 60 seconds.
+- **FIR Ecosystem (Human + AI Controllers & Multiplayer)**:
+  - The FIR's sectors are staffed by a mix of **Human** players and deterministic **AI Controllers** (managing auto-accept, routing, conflict avoidance, and handoffs in adjacent sectors).
+  - Share the 6-character **Session Code** so other players can join and take over any AI sector (up to half the available sectors).
+  - All human players mark **Ready** in the handover lobby; the **Lead Player** starts the session, locking simulation speed for real-time sync.
+- **ABI Boundary Notices & External FIR Proposals**:
+  - **ABI Inbound List**: Displays aircraft due on your boundary ~4 minutes ahead; **mouse-over** any ABI item to preview its `COPN` entry point and expected 3D path on the radar.
+  - **External FIR Exit Proposals**: Accept (`+50 pts`, must route aircraft to the new exit or `-80 pts` coordination failure) or Decline (`-15 pts`) proposed exit-point changes.
 - **Shift Handover & Timed Sessions**:
   - Configure session length (`10`–`45` minutes) at setup.
   - Scenarios start **paused** with a pre-populated shift handover color-coded by status: **Needs Attention (`ATTN`)**, **On Course (`ON CRS`)**, and **Inbound (`INBOUND`)**.

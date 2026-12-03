@@ -1,15 +1,17 @@
 import React from "react";
 import { AlertTriangle, ArrowRight, Check, Crosshair, LocateFixed, Mic, Send } from "lucide-react";
-import { ConflictAlert, SimAircraft } from "../types";
+import { ABIMessage, ConflictAlert, SimAircraft } from "../types";
 
 interface Props {
   aircraft: SimAircraft[];
+  abiMessages?: ABIMessage[];
   conflicts: ConflictAlert[];
   selectedFlightId: string | null;
   ltcdFlightId?: string | null;
   onSelectFlight: (fid: string) => void;
   onToggleLtcd?: (fid: string) => void;
   onHoverLtcd?: (fid: string | null) => void;
+  onHoverAbi?: (abi: ABIMessage | null) => void;
   onFocusFlight?: (ac: SimAircraft) => void;
   onAccept: (fid: string) => void;
   onHandoff: (fid: string) => void;
@@ -20,12 +22,14 @@ interface Props {
 
 export const FlightStrips: React.FC<Props> = ({
   aircraft,
+  abiMessages = [],
   conflicts,
   selectedFlightId,
   ltcdFlightId,
   onSelectFlight,
   onToggleLtcd,
   onHoverLtcd,
+  onHoverAbi,
   onFocusFlight,
   onAccept,
   onHandoff,
@@ -225,6 +229,34 @@ export const FlightStrips: React.FC<Props> = ({
 
   return (
     <div className="flex flex-col gap-3 h-full overflow-y-auto pr-1">
+      {abiMessages.length > 0 && (
+        <div>
+          <div className="text-[11px] font-bold text-indigo-400 uppercase tracking-wider mb-1.5">
+            ABI Boundary Notices ({abiMessages.length})
+          </div>
+          <div className="flex flex-col gap-1">
+            {abiMessages.map((abi) => (
+              <div
+                key={abi.abi_id}
+                onMouseEnter={() => onHoverAbi?.(abi)}
+                onMouseLeave={() => onHoverAbi?.(null)}
+                className="p-1.5 rounded border border-indigo-500/40 bg-indigo-950/30 hover:bg-indigo-950/60 text-[10px] cursor-pointer"
+              >
+                <div className="flex justify-between font-bold text-indigo-200">
+                  <span>
+                    {abi.callsign} ({abi.ac_type})
+                  </span>
+                  <span>ETA {Math.max(0, Math.round(abi.eta_sec / 60))}m</span>
+                </div>
+                <div className="text-slate-400">
+                  From {abi.from_sector} • COPN {abi.copn_fix} FL{abi.expected_fl} → {abi.exit_fix}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div>
         <div className="text-[11px] font-bold text-amber-400 uppercase tracking-wider mb-1.5">
           Inbound ({inbound.length})

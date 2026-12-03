@@ -117,7 +117,49 @@ class ScenarioRequest(BaseModel):
     tier: int = 1
     duration_min: int = 20
     seed: Optional[int] = None
+    player_name: str = "Controller 1"
     realism: Optional[RealismOptions] = None
+
+
+class SectorAssignment(BaseModel):
+    sector_id: str
+    sector_name: str
+    owner_type: str = "AI"  # "HUMAN" | "AI"
+    player_id: Optional[str] = None
+    player_name: str = "AI Controller"
+    ready: bool = True
+
+
+class ABIMessage(BaseModel):
+    abi_id: str
+    flight_id: str
+    callsign: str
+    ac_type: str
+    from_sector: str
+    to_sector: str
+    copn_fix: str
+    entry_lat: float
+    entry_lon: float
+    eta_sec: int
+    expected_fl: int
+    entry_mode: EntryExitMode
+    expected_path: List[LatLon] = Field(default_factory=list)
+    exit_fix: str
+    exit_fl: int
+
+
+class ExitProposal(BaseModel):
+    proposal_id: str
+    flight_id: str
+    callsign: str
+    sector_id: str
+    from_fir: str
+    old_exit_fix: str
+    new_exit_fix: str
+    new_exit_lat: float
+    new_exit_lon: float
+    created_at: float
+    status: str = "PENDING"  # "PENDING" | "ACCEPTED" | "DECLINED"
 
 
 class Waypoint4D(BaseModel):
@@ -251,6 +293,7 @@ class SimAircraft(BaseModel):
 
     # Sector & Handoff metadata
     control_state: ControlState = ControlState.INBOUND
+    controller_sector_id: Optional[str] = None
     handover_status: str = "INBOUND"  # "ATTENTION" | "ON_COURSE" | "INBOUND"
     entry_mode: EntryExitMode = EntryExitMode.HORIZONTAL
     exit_mode: EntryExitMode = EntryExitMode.HORIZONTAL
@@ -300,6 +343,8 @@ class ScoreBreakdown(BaseModel):
     missed_readback_penalties: int = 0
     separation_lost_penalties: int = 0
     separation_lost_count: int = 0
+    coordination_bonus: int = 0
+    coordination_penalties: int = 0
     player_total_nm: float = 0.0
     actual_benchmark_nm: float = 0.0
     planned_benchmark_nm: float = 0.0
@@ -318,6 +363,13 @@ class SimStateSnapshot(BaseModel):
     duration_sec: float = 1200.0
     paused: bool
     speed_multiplier: int
+    session_started: bool = False
+    speed_locked: bool = False
+    lead_player_id: Optional[str] = None
+    my_sector_id: Optional[str] = None
+    sector_roster: List[SectorAssignment] = Field(default_factory=list)
+    abi_messages: List[ABIMessage] = Field(default_factory=list)
+    exit_proposals: List[ExitProposal] = Field(default_factory=list)
     game_over: bool
     game_over_reason: Optional[str] = None
     separation_lost: bool = False

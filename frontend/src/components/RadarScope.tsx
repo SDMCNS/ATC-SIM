@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  ABIMessage,
   AirspaceEnvironment,
   ConflictAlert,
   ContrastScheme,
@@ -24,6 +25,7 @@ interface Props {
   selectedFlightId: string | null;
   ltcdFlightId?: string | null;
   hoveredRequest?: PilotRequest | null;
+  hoveredAbi?: ABIMessage | null;
   whatIfClearance?: WhatIfClearance | null;
   focusTrigger?: RadarFocusTrigger | null;
   onSelectFlight: (fid: string | null) => void;
@@ -203,6 +205,7 @@ export const RadarScope: React.FC<Props> = ({
   selectedFlightId,
   ltcdFlightId,
   hoveredRequest,
+  hoveredAbi,
   whatIfClearance,
   focusTrigger,
   onSelectFlight,
@@ -1099,6 +1102,40 @@ export const RadarScope: React.FC<Props> = ({
       ctx.fillText(label, mx - 60, my + 3);
     }
 
+    // Hover ABI Boundary Notice Preview
+    if (hoveredAbi) {
+      const ep = toScreen(hoveredAbi.entry_lat, hoveredAbi.entry_lon, w, h);
+      ctx.strokeStyle = "#818cf8";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(ep.x, ep.y, 9, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (hoveredAbi.expected_path && hoveredAbi.expected_path.length >= 2) {
+        ctx.strokeStyle = "rgba(129, 140, 248, 0.85)";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        hoveredAbi.expected_path.forEach((p, idx) => {
+          const sp = toScreen(p.lat, p.lon, w, h);
+          if (idx === 0) ctx.moveTo(sp.x, sp.y);
+          else ctx.lineTo(sp.x, sp.y);
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+      ctx.fillRect(ep.x + 10, ep.y - 12, 185, 18);
+      ctx.fillStyle = "#a5b4fc";
+      ctx.font = `bold ${fpx(10)}`;
+      ctx.fillText(
+        `ABI ${hoveredAbi.callsign} @ ${hoveredAbi.copn_fix} FL${hoveredAbi.expected_fl}`,
+        ep.x + 13,
+        ep.y + 1
+      );
+    }
+
     // QDM Ruler overlay
     if (dragging?.mode === "QDM" && dragging.qdmStart && dragging.qdmEnd) {
       const p1 = toScreen(dragging.qdmStart.lat, dragging.qdmStart.lon, w, h);
@@ -1136,6 +1173,7 @@ export const RadarScope: React.FC<Props> = ({
     ltcdFlightId,
     hoveredFlightId,
     hoveredRequest,
+    hoveredAbi,
     whatIfClearance,
     labelOffsets,
     attachedQdms,

@@ -7,6 +7,7 @@ from typing import Dict, List, Optional, Tuple
 import uuid
 from shapely.geometry import Point, Polygon
 
+from .ai_controller import AIController
 from .airspace import destination_point, haversine_nm, initial_bearing_deg
 from .comms import CommsManager
 from .config import (
@@ -23,17 +24,20 @@ from .config import (
     WAKE_MINIMA_NM,
 )
 from .models import (
+    ABIMessage,
     AirspaceEnvironment,
     ClearanceCommand,
     CommChannel,
     ConflictAlert,
     ControlState,
+    ExitProposal,
     LatLon,
     NavFix,
     PilotRequest,
     RealismOptions,
     ScoreBreakdown,
     Sector3D,
+    SectorAssignment,
     SectorType,
     SimAircraft,
     SimStateSnapshot,
@@ -57,13 +61,41 @@ class SimEngine:
         realism: RealismOptions,
         duration_min: int = 20,
         seed: Optional[int] = None,
+        lead_player_id: Optional[str] = None,
+        lead_player_name: str = "Controller 1",
     ) -> None:
         self.rng = random.Random(seed)
         self.env = env
         self.active_sector: Sector3D = next(
             s for s in env.sectors if s.sector_id == env.active_sector_id
         )
-        self.sector_poly = Polygon([(p.lon, p.lat) for p in self.active_sector.polygon])
+        self.sector_map: Dict[str, Sector3D] = {s.sector_id: s for s in env.sectors}
+        self.sector_polys: Dict[str, Polygon] = {
+            s.sector_id: Polygon([(p.lon, p.lat) for p in s.polygon]) for s in env.sectors
+        }
+        self.sector_poly = self.sector_polys[self.active_sector.sector_id]
+        self.lead_player_id = lead_player_id
+        self.sector_roster: Dict[str, SectorAssignment] = {}
+        for sec in env.sectors:
+            if lead_player_id and sec.sector_id == self.active_sector.sector_id:
+                self.sector_roster[sec.sector_id] = SectorAssignment(
+                    sector_id=sec.sector_id,
+                    sector_name=sec.name,
+                    owner_type="HUMAN",
+                    player_id=lead_player_id,
+                    player_name=lead_player_name,
+                    ready=False,
+                )
+            else:
+                self.sector_roster[sec.sector_id] = SectorAssignment(
+                    sector_id=sec.sector_id,
+                    sector_name=sec.name,
+                    owner_type="AI",
+                    player_id=None,
+                    player_name="AI Controller",
+                    ready=True,
+                )
+        self.ai_controller = AIController(env.sectors)
         self.sua_polys: List[Tuple[int, int, Polygon]] = [
             (s.min_fl, s.max_fl, Polygon([(p.lon, p.lat) for p in s.polygon]))
             for s in env.suas
@@ -84,6 +116,8 @@ class SimEngine:
         self.duration_sec: float = float(max(300, duration_min * 60))
         self.paused: bool = True
         self.speed_multiplier: int = 1
+        self.session_started: bool = False
+        self.speed_locked: bool = False
         self.game_over: bool = False
         self.game_over_reason: Optional[str] = None
         self.scenario_complete: bool = False
@@ -93,6 +127,11 @@ class SimEngine:
         self._next_req_time: float = 45.0
         self._next_failure_check: float = 90.0
         self._failures_triggered: int = 0
+        self._next_proposal_time: float = 75.0
+        self.abi_messages: List[ABIMessage] = []
+        self._abi_sent: set[str] = set()
+        self.exit_proposals: List[ExitProposal] = []
+        self._accepted_proposals: Dict[str, ExitProposal] = {}
 
         # Wind
         if realism.aloft_wind:
@@ -117,8 +156,9 @@ class SimEngine:
                     )
                 )
 
-        # Spawn t=0 aircraft immediately
+        # Spawn t=0 aircraft immediately and emit initial ABIs
         self._spawn_due_aircraft()
+        self._emit_abi_messages()
 
     def _spawn_due_aircraft(self) -> None:
         still_waiting: List[SimAircraft] = []
@@ -237,6 +277,10 @@ class SimEngine:
 
         self.sim_time_sec += dt_sec
         self._spawn_due_aircraft()
+        self._emit_abi_messages()
+
+        # Run deterministic AI controllers for AI-owned sectors
+        self.ai_controller.step(self.sim_time_sec, self.sector_roster, self.aircraft, self.conflicts)
 
         # Process comms
         due_cmds = self.comms.tick(self.sim_time_sec, self.aircraft, self.score)
@@ -268,6 +312,11 @@ class SimEngine:
         if self.sim_time_sec >= self._next_failure_check:
             self._next_failure_check = self.sim_time_sec + 60.0
             self._maybe_trigger_aircraft_failure()
+
+        # Occasional external FIR exit-point change proposal
+        if self.sim_time_sec >= self._next_proposal_time:
+            self._next_proposal_time = self.sim_time_sec + 95.0
+            self._maybe_spawn_exit_proposal()
 
         # Separation & STCA/MTCD
         self._check_separation_and_conflicts()
@@ -378,6 +427,15 @@ class SimEngine:
                 if ac.fpl is not None:
                     ac.fpl.copx_actual = self._nearest_fix(ac.lat, ac.lon, ac.exit_fix)
                     ac.fpl.copx_fl_actual = int(round(ac.fl))
+                if ac.flight_id in self._accepted_proposals:
+                    prop = self._accepted_proposals[ac.flight_id]
+                    d_new = haversine_nm(ac.lat, ac.lon, prop.new_exit_lat, prop.new_exit_lon)
+                    if d_new > 12.0 and ac.cleared_direct_fix != prop.new_exit_fix:
+                        self.score.coordination_penalties += 80
+                        self.comms.log(
+                            self.sim_time_sec,
+                            f"COORDINATION FAILED: {ac.callsign} missed proposed exit {prop.new_exit_fix} (-80 pts)",
+                        )
                 self.comms.log(
                     self.sim_time_sec,
                     f"EXITED {ac.callsign} ({ac.distance_flown_nm:.1f} NM vs {ac.actual_sector_dist_nm:.1f} NM actual)",
@@ -455,6 +513,105 @@ class SimEngine:
             self.sim_time_sec,
             f"PAN-PAN {ac.callsign}: GNSS/FMS FAILURE — UNABLE WAYPOINTS, VECTOR VIA HEADING!",
         )
+
+    def _emit_abi_messages(self) -> None:
+        """Emit Advance Boundary Information (ABI) 4 minutes before inbound aircraft enter."""
+        updated: List[ABIMessage] = []
+        for abi in self.abi_messages:
+            if abi.flight_id not in self.aircraft:
+                updated.append(abi)
+        self.abi_messages = updated
+
+        for ac in self.pending_spawns:
+            if ac.flight_id in self._abi_sent:
+                continue
+            eta = ac.spawn_time_sec - self.sim_time_sec
+            if 0 < eta <= 240.0:
+                self._abi_sent.add(ac.flight_id)
+                target_sec = ac.controller_sector_id or self.active_sector.sector_id
+                self.abi_messages.append(
+                    ABIMessage(
+                        abi_id=str(uuid.uuid4())[:8],
+                        flight_id=ac.flight_id,
+                        callsign=ac.callsign,
+                        ac_type=ac.ac_type,
+                        from_sector=ac.from_sector,
+                        to_sector=target_sec,
+                        copn_fix=ac.entry_fix,
+                        entry_lat=ac.planned_route[0].lat if ac.planned_route else ac.lat,
+                        entry_lon=ac.planned_route[0].lon if ac.planned_route else ac.lon,
+                        eta_sec=int(round(eta)),
+                        expected_fl=ac.entry_fl,
+                        entry_mode=ac.entry_mode,
+                        expected_path=[LatLon(lat=w.lat, lon=w.lon) for w in ac.planned_route],
+                        exit_fix=ac.exit_fix,
+                        exit_fl=ac.exit_fl,
+                    )
+                )
+
+    def _maybe_spawn_exit_proposal(self) -> None:
+        """External FIR proposes an alternate exit point for a controlled flight."""
+        controlled = [
+            a for a in self.aircraft.values()
+            if a.control_state == ControlState.CONTROLLED
+            and not a.gnss_failure
+            and len(a.dct_options) >= 2
+            and a.flight_id not in self._accepted_proposals
+            and not any(p.flight_id == a.flight_id and p.status == "PENDING" for p in self.exit_proposals)
+        ]
+        if not controlled:
+            return
+        ac = self.rng.choice(controlled)
+        alt_fixes = [f for f in ac.dct_options if f != ac.exit_fix and f in self.fix_lookup]
+        if not alt_fixes:
+            return
+        new_fix_ident = self.rng.choice(alt_fixes)
+        new_fx = self.fix_lookup[new_fix_ident]
+        prop = ExitProposal(
+            proposal_id=str(uuid.uuid4())[:8],
+            flight_id=ac.flight_id,
+            callsign=ac.callsign,
+            sector_id=ac.controller_sector_id or self.active_sector.sector_id,
+            from_fir=ac.to_sector,
+            old_exit_fix=ac.exit_fix,
+            new_exit_fix=new_fix_ident,
+            new_exit_lat=new_fx.lat,
+            new_exit_lon=new_fx.lon,
+            created_at=self.sim_time_sec,
+        )
+        self.exit_proposals.append(prop)
+        self.comms.log(
+            self.sim_time_sec,
+            f"EXT FIR {ac.to_sector} PROPOSES: {ac.callsign} EXIT VIA {new_fix_ident} (WAS {ac.exit_fix})",
+        )
+
+    def resolve_exit_proposal(self, proposal_id: str, accept: bool) -> Tuple[bool, str]:
+        for prop in self.exit_proposals:
+            if prop.proposal_id == proposal_id and prop.status == "PENDING":
+                if accept:
+                    prop.status = "ACCEPTED"
+                    self.score.coordination_bonus += 50
+                    ac = self.aircraft.get(prop.flight_id)
+                    if ac:
+                        ac.exit_fix = prop.new_exit_fix
+                        ac.exit_lat = prop.new_exit_lat
+                        ac.exit_lon = prop.new_exit_lon
+                        if ac.fpl:
+                            ac.fpl.copx_planned = prop.new_exit_fix
+                        self._accepted_proposals[ac.flight_id] = prop
+                    self.comms.log(
+                        self.sim_time_sec,
+                        f"PROPOSAL ACCEPTED: {prop.callsign} -> NEW EXIT {prop.new_exit_fix} (+50 pts, route aircraft!)",
+                    )
+                else:
+                    prop.status = "DECLINED"
+                    self.score.coordination_penalties += 15
+                    self.comms.log(
+                        self.sim_time_sec,
+                        f"PROPOSAL DECLINED: {prop.callsign} keeps {prop.old_exit_fix} (-15 pts)",
+                    )
+                return True, prop.status
+        return False, "Proposal not found"
 
     def _check_separation_and_conflicts(self) -> None:
         active = [
@@ -596,12 +753,35 @@ class SimEngine:
                 return float(t), h, v
         return None
 
-    def snapshot(self) -> SimStateSnapshot:
+    def snapshot(self, for_player_id: Optional[str] = None) -> SimStateSnapshot:
+        my_sector_id = self.active_sector.sector_id
+        if for_player_id:
+            for slot in self.sector_roster.values():
+                if slot.player_id == for_player_id:
+                    my_sector_id = slot.sector_id
+                    break
+
+        abis = [
+            a for a in self.abi_messages
+            if not for_player_id or a.to_sector == my_sector_id
+        ]
+        props = [
+            p for p in self.exit_proposals
+            if p.status == "PENDING" and (not for_player_id or p.sector_id == my_sector_id)
+        ]
+
         return SimStateSnapshot(
             sim_time_sec=round(self.sim_time_sec, 1),
             duration_sec=self.duration_sec,
             paused=self.paused,
             speed_multiplier=self.speed_multiplier,
+            session_started=self.session_started,
+            speed_locked=self.speed_locked,
+            lead_player_id=self.lead_player_id,
+            my_sector_id=my_sector_id,
+            sector_roster=list(self.sector_roster.values()),
+            abi_messages=abis,
+            exit_proposals=props,
             game_over=self.game_over,
             game_over_reason=self.game_over_reason,
             separation_lost=(len(self._active_violation_pairs) > 0 or len(self._active_sua_violations) > 0),

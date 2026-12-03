@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Dict, Optional
 import uuid
 
-from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -34,10 +34,25 @@ SESSIONS: Dict[str, SimEngine] = {}
 class ControlUpdate(BaseModel):
     paused: Optional[bool] = None
     speed_multiplier: Optional[int] = None
+    player_id: Optional[str] = None
 
 
 class PilotReqAction(BaseModel):
     approve: bool
+
+
+class JoinSessionRequest(BaseModel):
+    sector_id: str
+    player_name: str = "Controller"
+
+
+class ReadyRequest(BaseModel):
+    player_id: str
+    ready: bool = True
+
+
+class ProposalAction(BaseModel):
+    accept: bool
 
 
 @app.get("/api/health")
@@ -67,19 +82,88 @@ def get_tiers():
 @app.post("/api/scenario/start")
 def start_scenario(req: ScenarioRequest):
     env, aircraft, realism = generate_scenario(req)
-    session_id = str(uuid.uuid4())[:8]
-    engine = SimEngine(env, aircraft, realism, duration_min=req.duration_min, seed=req.seed)
+    session_id = str(uuid.uuid4())[:6].upper()
+    lead_player_id = str(uuid.uuid4())[:8]
+    engine = SimEngine(
+        env,
+        aircraft,
+        realism,
+        duration_min=req.duration_min,
+        seed=req.seed,
+        lead_player_id=lead_player_id,
+        lead_player_name=req.player_name,
+    )
     SESSIONS[session_id] = engine
     return {
         "session_id": session_id,
+        "player_id": lead_player_id,
         "airspace": env.model_dump(),
         "realism": realism.model_dump(),
-        "snapshot": engine.snapshot().model_dump(),
+        "snapshot": engine.snapshot(for_player_id=lead_player_id).model_dump(),
     }
 
 
+@app.post("/api/session/{session_id}/join")
+def join_session(session_id: str, body: JoinSessionRequest):
+    eng = _get_engine(session_id.upper())
+    total_sectors = len(eng.sector_roster)
+    max_humans = max(1, total_sectors // 2)
+    current_humans = sum(1 for s in eng.sector_roster.values() if s.owner_type == "HUMAN")
+    if current_humans >= max_humans:
+        raise HTTPException(status_code=400, detail=f"Max human players ({max_humans}) reached for this FIR")
+
+    slot = eng.sector_roster.get(body.sector_id)
+    if not slot:
+        raise HTTPException(status_code=404, detail="Sector not found in FIR")
+    if slot.owner_type == "HUMAN":
+        raise HTTPException(status_code=400, detail="Sector already claimed by a human player")
+
+    player_id = str(uuid.uuid4())[:8]
+    slot.owner_type = "HUMAN"
+    slot.player_id = player_id
+    slot.player_name = body.player_name
+    slot.ready = False
+    eng.comms.log(eng.sim_time_sec, f"JOINED: {body.player_name} took over {slot.sector_id}")
+    return {
+        "session_id": session_id.upper(),
+        "player_id": player_id,
+        "airspace": eng.env.model_dump(),
+        "realism": eng.realism.model_dump(),
+        "snapshot": eng.snapshot(for_player_id=player_id).model_dump(),
+    }
+
+
+@app.get("/api/session/{session_id}")
+def get_session_info(session_id: str):
+    eng = _get_engine(session_id.upper())
+    return {
+        "session_id": session_id.upper(),
+        "fir_id": eng.env.fir_id,
+        "max_humans": max(1, len(eng.sector_roster) // 2),
+        "sector_roster": [s.model_dump() for s in eng.sector_roster.values()],
+        "session_started": eng.session_started,
+    }
+
+
+@app.post("/api/session/{session_id}/ready")
+def set_player_ready(session_id: str, body: ReadyRequest):
+    eng = _get_engine(session_id.upper())
+    for slot in eng.sector_roster.values():
+        if slot.player_id == body.player_id:
+            slot.ready = body.ready
+            return {"ok": True, "snapshot": eng.snapshot(for_player_id=body.player_id).model_dump()}
+    raise HTTPException(status_code=404, detail="Player not found in session")
+
+
+@app.post("/api/sim/{session_id}/proposal/{proposal_id}")
+def resolve_proposal(session_id: str, proposal_id: str, body: ProposalAction):
+    eng = _get_engine(session_id.upper())
+    ok, msg = eng.resolve_exit_proposal(proposal_id, body.accept)
+    return {"ok": ok, "message": msg, "snapshot": eng.snapshot().model_dump()}
+
+
 def _get_engine(session_id: str) -> SimEngine:
-    eng = SESSIONS.get(session_id)
+    eng = SESSIONS.get(session_id.upper())
     if not eng:
         raise HTTPException(status_code=404, detail="Session not found")
     return eng
@@ -122,12 +206,23 @@ def resolve_request(session_id: str, request_id: str, body: PilotReqAction):
 
 @app.post("/api/sim/{session_id}/control")
 def update_control(session_id: str, body: ControlUpdate):
-    eng = _get_engine(session_id)
-    if body.paused is not None:
-        eng.paused = body.paused
+    eng = _get_engine(session_id.upper())
     if body.speed_multiplier is not None:
+        if eng.speed_locked:
+            raise HTTPException(status_code=400, detail="Speed is locked once the session has started")
         eng.speed_multiplier = max(1, min(8, body.speed_multiplier))
-    return {"ok": True, "snapshot": eng.snapshot().model_dump()}
+    if body.paused is not None:
+        if not body.paused and not eng.session_started:
+            # Only Lead Player can unpause to start, and only when all human players are ready
+            if body.player_id and eng.lead_player_id and body.player_id != eng.lead_player_id:
+                raise HTTPException(status_code=403, detail="Only the Lead Player can start the session")
+            not_ready = [s.player_name for s in eng.sector_roster.values() if s.owner_type == "HUMAN" and not s.ready]
+            if not_ready:
+                raise HTTPException(status_code=400, detail=f"Waiting for players to be ready: {', '.join(not_ready)}")
+            eng.session_started = True
+            eng.speed_locked = True
+        eng.paused = body.paused
+    return {"ok": True, "snapshot": eng.snapshot(for_player_id=body.player_id).model_dump()}
 
 
 @app.post("/api/voice/transcribe")
@@ -154,8 +249,8 @@ async def transcribe_voice(audio: UploadFile = File(...)):
 
 
 @app.websocket("/ws/{session_id}")
-async def sim_websocket(websocket: WebSocket, session_id: str):
-    eng = SESSIONS.get(session_id)
+async def sim_websocket(websocket: WebSocket, session_id: str, player_id: Optional[str] = Query(default=None)):
+    eng = SESSIONS.get(session_id.upper())
     if not eng:
         await websocket.close(code=4004)
         return
@@ -167,7 +262,7 @@ async def sim_websocket(websocket: WebSocket, session_id: str):
                     eng.step(1.0)
                     if eng.game_over or eng.scenario_complete:
                         break
-            await websocket.send_json(eng.snapshot().model_dump())
+            await websocket.send_json(eng.snapshot(for_player_id=player_id).model_dump())
             await asyncio.sleep(1.0)
     except WebSocketDisconnect:
         pass

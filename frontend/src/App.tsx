@@ -25,6 +25,7 @@ import {
   startPttRecognition,
 } from "./utils/voiceRt";
 import {
+  ABIMessage,
   AirspaceEnvironment,
   CommChannel,
   ContrastScheme,
@@ -37,6 +38,7 @@ import {
 
 export function App() {
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [playerId, setPlayerId] = useState<string | null>(null);
   const [airspace, setAirspace] = useState<AirspaceEnvironment | null>(null);
   const [snapshot, setSnapshot] = useState<SimStateSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
@@ -55,9 +57,11 @@ export function App() {
   const [qdmMode, setQdmMode] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
+  const [setupOpen, setSetupOpen] = useState(false);
   const [contrastScheme, setContrastScheme] = useState<ContrastScheme>("normal");
   const [textSize, setTextSize] = useState<TextSize>("md");
   const [hoveredRequest, setHoveredRequest] = useState<PilotRequest | null>(null);
+  const [hoveredAbi, setHoveredAbi] = useState<ABIMessage | null>(null);
   const [whatIfClearance, setWhatIfClearance] = useState<WhatIfClearance | null>(null);
   const [voiceRtEnabled, setVoiceRtEnabled] = useState(false);
   const [expertVoiceMode, setExpertVoiceMode] = useState(false);
@@ -122,6 +126,7 @@ export function App() {
     sector_id: string;
     tier: number;
     duration_min: number;
+    player_name: string;
     seed?: number;
     realism: RealismOptions;
   }) => {
@@ -134,8 +139,10 @@ export function App() {
       });
       const data = await res.json();
       setSessionId(data.session_id);
+      setPlayerId(data.player_id || null);
       setAirspace(data.airspace);
       setSnapshot(data.snapshot);
+      setSetupOpen(false);
       setVoiceRtEnabled(Boolean(params.realism.voice_rt_enabled));
       setExpertVoiceMode(Boolean(params.realism.expert_voice_mode));
       lastInboundIdsRef.current = new Set();
@@ -147,10 +154,36 @@ export function App() {
     }
   };
 
+  const joinSession = async (params: {
+    session_code: string;
+    sector_id: string;
+    player_name: string;
+  }) => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/session/${params.session_code}/join`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sector_id: params.sector_id, player_name: params.player_name }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      setSessionId(data.session_id);
+      setPlayerId(data.player_id);
+      setAirspace({ ...data.airspace, active_sector_id: params.sector_id });
+      setSnapshot(data.snapshot);
+      setSetupOpen(false);
+      setSelectedFlightId(data.snapshot?.aircraft?.[0]?.flight_id || null);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (!sessionId) return;
     const proto = window.location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(`${proto}://${window.location.host}/ws/${sessionId}`);
+    const q = playerId ? `?player_id=${encodeURIComponent(playerId)}` : "";
+    const ws = new WebSocket(`${proto}://${window.location.host}/ws/${sessionId}${q}`);
     wsRef.current = ws;
     ws.onmessage = (ev) => {
       const next: SimStateSnapshot = JSON.parse(ev.data);
@@ -160,7 +193,7 @@ export function App() {
       ws.close();
       wsRef.current = null;
     };
-  }, [sessionId]);
+  }, [sessionId, playerId]);
 
   const postAction = async (url: string, body?: unknown) => {
     if (!sessionId) return;
@@ -266,8 +299,14 @@ export function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#060a10] text-slate-100 overflow-hidden">
-      {(!sessionId || !airspace || !snapshot) && (
-        <SetupModal onStart={startScenario} loading={loading} />
+      {(!sessionId || !airspace || !snapshot || setupOpen) && (
+        <SetupModal
+          onStart={startScenario}
+          onJoin={joinSession}
+          canClose={Boolean(sessionId && airspace && snapshot)}
+          onClose={() => setSetupOpen(false)}
+          loading={loading}
+        />
       )}
 
       <LegendModal open={legendOpen} onClose={() => setLegendOpen(false)} />
@@ -291,6 +330,11 @@ export function App() {
       <header className="h-11 bg-[#0b111b] border-b border-slate-800 px-3 flex items-center justify-between text-xs shrink-0">
         <div className="flex items-center gap-3">
           <span className="font-bold text-sky-400 tracking-wider">ATC-SIM</span>
+          {sessionId && (
+            <span className="px-2 py-0.5 rounded bg-indigo-950/70 border border-indigo-500/40 text-indigo-200 font-bold">
+              CODE: {sessionId}
+            </span>
+          )}
           {activeSector && (
             <span className="px-2 py-0.5 rounded bg-sky-950/60 border border-sky-500/40 text-sky-200 font-bold">
               {activeSector.name}
@@ -442,22 +486,25 @@ export function App() {
             <div className="flex items-center gap-1">
               <button
                 onClick={() =>
-                  postAction(`/api/sim/${sessionId}/control`, { paused: !snapshot.paused })
+                  postAction(`/api/sim/${sessionId}/control`, { paused: !snapshot.paused, player_id: playerId })
                 }
                 className="p-1.5 rounded bg-slate-800 hover:bg-slate-700"
               >
                 {snapshot.paused ? <Play className="w-3.5 h-3.5 text-emerald-400" /> : <Pause className="w-3.5 h-3.5" />}
               </button>
               <button
+                disabled={Boolean(snapshot.speed_locked)}
                 onClick={() =>
                   postAction(`/api/sim/${sessionId}/control`, {
                     speed_multiplier:
                       snapshot.speed_multiplier === 1 ? 2 : snapshot.speed_multiplier === 2 ? 4 : 1,
+                    player_id: playerId,
                   })
                 }
-                className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 font-bold flex items-center gap-1"
+                title={snapshot.speed_locked ? "Speed locked once session starts" : "Change simulation speed"}
+                className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 font-bold flex items-center gap-1"
               >
-                <FastForward className="w-3 h-3" /> {snapshot.speed_multiplier}x
+                <FastForward className="w-3 h-3" /> {snapshot.speed_multiplier}x{snapshot.speed_locked ? " 🔒" : ""}
               </button>
               <button
                 onClick={() => setAudioEnabled((v) => !v)}
@@ -466,12 +513,9 @@ export function App() {
                 {audioEnabled ? <Volume2 className="w-3.5 h-3.5 text-sky-400" /> : <VolumeX className="w-3.5 h-3.5 text-slate-500" />}
               </button>
               <button
-                onClick={() => {
-                  setSessionId(null);
-                  setSnapshot(null);
-                }}
+                onClick={() => setSetupOpen(true)}
                 className="p-1.5 rounded bg-slate-800 hover:bg-slate-700"
-                title="New Scenario"
+                title="Scenario Setup / Join Session"
               >
                 <Settings className="w-3.5 h-3.5" />
               </button>
@@ -492,12 +536,14 @@ export function App() {
             <div className="flex-1 overflow-hidden">
               <FlightStrips
                 aircraft={snapshot.aircraft}
+                abiMessages={snapshot.abi_messages || []}
                 conflicts={snapshot.conflicts}
                 selectedFlightId={selectedFlightId}
                 ltcdFlightId={hoveredLtcdFlightId || ltcdFlightId}
                 onSelectFlight={setSelectedFlightId}
                 onToggleLtcd={(fid) => setLtcdFlightId((prev) => (prev === fid ? null : fid))}
                 onHoverLtcd={setHoveredLtcdFlightId}
+                onHoverAbi={setHoveredAbi}
                 onFocusFlight={(ac) => {
                   setSelectedFlightId(ac.flight_id);
                   setFocusTrigger({ kind: "FLIGHT", lat: ac.lat, lon: ac.lon, ts: Date.now() });
@@ -525,15 +571,48 @@ export function App() {
 
           {/* Center: Radar Scope */}
           <section className="col-span-6 relative overflow-hidden">
-            {snapshot.paused && snapshot.sim_time_sec === 0 && (
-              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 px-3 py-1.5 rounded bg-sky-950/95 border border-sky-400 text-sky-100 text-xs font-bold shadow-lg flex items-center gap-2">
-                <span>SHIFT HANDOVER (PAUSED) — Purple: Needs Attention • Green: On Course • Amber: Inbound</span>
-                <button
-                  onClick={() => postAction(`/api/sim/${sessionId}/control`, { paused: false })}
-                  className="px-2 py-0.5 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold"
-                >
-                  START
-                </button>
+            {snapshot.paused && !snapshot.session_started && (
+              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 px-3 py-2 rounded bg-sky-950/95 border border-sky-400 text-sky-100 text-xs shadow-lg flex flex-wrap items-center gap-2 max-w-[92%]">
+                <span className="font-bold">
+                  LOBBY &amp; HANDOVER (CODE: {sessionId})
+                </span>
+                <span className="text-[11px] text-sky-200">
+                  Human: {(snapshot.sector_roster || []).filter((s) => s.owner_type === "HUMAN").length} • AI:{" "}
+                  {(snapshot.sector_roster || []).filter((s) => s.owner_type === "AI").length}
+                </span>
+                {playerId && (
+                  <button
+                    onClick={() => {
+                      const me = (snapshot.sector_roster || []).find((s) => s.player_id === playerId);
+                      postAction(`/api/session/${sessionId}/ready`, {
+                        player_id: playerId,
+                        ready: !(me?.ready ?? false),
+                      });
+                    }}
+                    className={`px-2 py-0.5 rounded font-bold ${
+                      (snapshot.sector_roster || []).find((s) => s.player_id === playerId)?.ready
+                        ? "bg-emerald-600 text-white"
+                        : "bg-amber-500 text-slate-950"
+                    }`}
+                  >
+                    {(snapshot.sector_roster || []).find((s) => s.player_id === playerId)?.ready
+                      ? "READY ✓"
+                      : "CLICK READY"}
+                  </button>
+                )}
+                {(!snapshot.lead_player_id || snapshot.lead_player_id === playerId) && (
+                  <button
+                    disabled={(snapshot.sector_roster || []).some(
+                      (s) => s.owner_type === "HUMAN" && !s.ready
+                    )}
+                    onClick={() =>
+                      postAction(`/api/sim/${sessionId}/control`, { paused: false, player_id: playerId })
+                    }
+                    className="px-2.5 py-0.5 rounded bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-bold"
+                  >
+                    START SESSION
+                  </button>
+                )}
               </div>
             )}
             {pttToast && (
@@ -587,6 +666,7 @@ export function App() {
               selectedFlightId={selectedFlightId}
               ltcdFlightId={hoveredLtcdFlightId || ltcdFlightId}
               hoveredRequest={hoveredRequest}
+              hoveredAbi={hoveredAbi}
               whatIfClearance={whatIfClearance}
               focusTrigger={focusTrigger}
               onSelectFlight={setSelectedFlightId}
@@ -613,6 +693,7 @@ export function App() {
               pendingUplinks={snapshot.pending_uplinks}
               readbackQueue={snapshot.readback_queue}
               pilotRequests={snapshot.pilot_requests}
+              exitProposals={snapshot.exit_proposals || []}
               commsLog={snapshot.comms_log}
               prefillFix={prefillFix}
               onIssueClearance={(payload: {
@@ -631,6 +712,9 @@ export function App() {
                 setHoveredRequest(null);
                 postAction(`/api/sim/${sessionId}/request/${reqId}`, { approve });
               }}
+              onResolveProposal={(propId, accept) =>
+                postAction(`/api/sim/${sessionId}/proposal/${propId}`, { accept })
+              }
               onHoverRequest={setHoveredRequest}
               onWhatIfChange={setWhatIfClearance}
               expertVoiceMode={voiceRtEnabled && expertVoiceMode}

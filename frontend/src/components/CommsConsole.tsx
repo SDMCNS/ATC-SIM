@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { AlertTriangle, Radio, Send } from "lucide-react";
 import {
   CommChannel,
+  ExitProposal,
   PendingUplink,
   PilotRequest,
   ReadbackEvent,
@@ -16,6 +17,7 @@ interface Props {
   pendingUplinks: PendingUplink[];
   readbackQueue: ReadbackEvent[];
   pilotRequests: PilotRequest[];
+  exitProposals?: ExitProposal[];
   commsLog: string[];
   prefillFix?: string | null;
   onIssueClearance: (payload: {
@@ -30,6 +32,7 @@ interface Props {
   }) => void;
   onCorrectReadback: (readbackId: string) => void;
   onResolveRequest: (requestId: string, approve: boolean) => void;
+  onResolveProposal?: (proposalId: string, accept: boolean) => void;
   onHoverRequest?: (req: PilotRequest | null) => void;
   onWhatIfChange?: (w: WhatIfClearance | null) => void;
   expertVoiceMode?: boolean;
@@ -42,11 +45,13 @@ export const CommsConsole: React.FC<Props> = ({
   pendingUplinks,
   readbackQueue,
   pilotRequests,
+  exitProposals = [],
   commsLog,
   prefillFix,
   onIssueClearance,
   onCorrectReadback,
   onResolveRequest,
+  onResolveProposal,
   onHoverRequest,
   onWhatIfChange,
   expertVoiceMode = false,
@@ -148,6 +153,36 @@ export const CommsConsole: React.FC<Props> = ({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* External FIR Exit Proposals */}
+      {exitProposals.length > 0 && (
+        <div className="bg-indigo-950/50 border border-indigo-500/60 rounded p-2">
+          <div className="text-[10px] font-bold text-indigo-300 uppercase mb-1">
+            External FIR Exit Proposals ({exitProposals.length})
+          </div>
+          {exitProposals.map((p) => (
+            <div key={p.proposal_id} className="text-[11px] flex items-center justify-between gap-2 mb-1">
+              <span>
+                <b>{p.callsign}</b>: {p.old_exit_fix} → <b className="text-indigo-200">{p.new_exit_fix}</b>
+              </span>
+              <div className="flex gap-1">
+                <button
+                  onClick={() => onResolveProposal?.(p.proposal_id, true)}
+                  className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold"
+                >
+                  ACCEPT (+50)
+                </button>
+                <button
+                  onClick={() => onResolveProposal?.(p.proposal_id, false)}
+                  className="px-1.5 py-0.5 rounded bg-slate-700 text-slate-200 text-[10px]"
+                >
+                  DECLINE (-15)
+                </button>
+              </div>
+            </div>
+          ))}
         </div>
       )}
 

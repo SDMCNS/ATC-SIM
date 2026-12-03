@@ -49,3 +49,45 @@ def test_scenario_lifecycle_api():
     ctrl = client.post(f"/api/sim/{sid}/control", json={"speed_multiplier": 2})
     assert ctrl.status_code == 200
     assert ctrl.json()["snapshot"]["speed_multiplier"] == 2
+
+
+def test_multiplayer_join_ready_gate_and_speed_lock():
+    start = client.post(
+        "/api/scenario/start",
+        json={"fir_id": "EHAAFIR", "tier": 1, "seed": 42, "player_name": "Lead"},
+    )
+    assert start.status_code == 200
+    d = start.json()
+    sid = d["session_id"]
+    lead_id = d["player_id"]
+    roster = d["snapshot"]["sector_roster"]
+    ai_slot = next(s for s in roster if s["owner_type"] == "AI")
+
+    # Join second player into an AI sector
+    j = client.post(
+        f"/api/session/{sid}/join",
+        json={"sector_id": ai_slot["sector_id"], "player_name": "Wingman"},
+    )
+    assert j.status_code == 200
+    p2_id = j.json()["player_id"]
+
+    # Cannot unpause before all human players are ready
+    blocked = client.post(f"/api/sim/{sid}/control", json={"paused": False, "player_id": lead_id})
+    assert blocked.status_code == 400
+
+    # Both players mark ready
+    assert client.post(f"/api/session/{sid}/ready", json={"player_id": lead_id, "ready": True}).status_code == 200
+    assert client.post(f"/api/session/{sid}/ready", json={"player_id": p2_id, "ready": True}).status_code == 200
+
+    # Non-lead cannot start
+    non_lead = client.post(f"/api/sim/{sid}/control", json={"paused": False, "player_id": p2_id})
+    assert non_lead.status_code == 403
+
+    # Lead starts session -> speed becomes locked
+    started = client.post(f"/api/sim/{sid}/control", json={"paused": False, "player_id": lead_id})
+    assert started.status_code == 200
+    assert started.json()["snapshot"]["speed_locked"] is True
+
+    # Speed change rejected after start
+    spd = client.post(f"/api/sim/{sid}/control", json={"speed_multiplier": 4, "player_id": lead_id})
+    assert spd.status_code == 400

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { Play, Sliders } from "lucide-react";
-import { RealismOptions, Sector3D } from "../types";
+import { Play, Users, X } from "lucide-react";
+import { RealismOptions, Sector3D, SectorAssignment } from "../types";
 
 interface FirItem {
   fir_id: string;
@@ -15,9 +15,13 @@ interface Props {
     sector_id: string;
     tier: number;
     duration_min: number;
+    player_name: string;
     seed?: number;
     realism: RealismOptions;
   }) => void;
+  onJoin?: (params: { session_code: string; sector_id: string; player_name: string }) => void;
+  canClose?: boolean;
+  onClose?: () => void;
   loading: boolean;
 }
 
@@ -80,7 +84,15 @@ const DEFAULT_REALISM_BY_TIER: Record<number, RealismOptions> = {
   },
 };
 
-export const SetupModal: React.FC<Props> = ({ onStart, loading }) => {
+export const SetupModal: React.FC<Props> = ({ onStart, onJoin, canClose, onClose, loading }) => {
+  const [mode, setMode] = useState<"CREATE" | "JOIN">("CREATE");
+  const [playerName, setPlayerName] = useState("Controller 1");
+  const [joinCode, setJoinCode] = useState("");
+  const [joinRoster, setJoinRoster] = useState<SectorAssignment[]>([]);
+  const [joinMaxHumans, setJoinMaxHumans] = useState(1);
+  const [joinSectorId, setJoinSectorId] = useState("");
+  const [joinError, setJoinError] = useState<string | null>(null);
+
   const [firs, setFirs] = useState<FirItem[]>([]);
   const [firId, setFirId] = useState("EHAAFIR");
   const [sectors, setSectors] = useState<Sector3D[]>([]);
@@ -127,14 +139,156 @@ export const SetupModal: React.FC<Props> = ({ onStart, loading }) => {
         <div className="flex items-center justify-between border-b border-slate-800 pb-3 mb-4">
           <div>
             <h1 className="text-lg font-bold text-sky-400 tracking-wide">
-              ATC-SIM // 3D SECTOR & TMA CONTROL
+              ATC-SIM // 3D FIR ECOSYSTEM &amp; SECTOR CONTROL
             </h1>
             <p className="text-xs text-slate-400">
-              Real Eurocontrol-style trajectories • Planned vs. Actual Efficiency Benchmark
+              Human + AI Sector Controllers • ABI Boundary Notices • Planned vs. Actual Benchmark
             </p>
           </div>
-          <Sliders className="w-5 h-5 text-sky-400" />
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setMode("CREATE")}
+              className={`px-2.5 py-1 rounded text-xs font-bold ${
+                mode === "CREATE" ? "bg-sky-500 text-slate-950" : "bg-slate-800 text-slate-300"
+              }`}
+            >
+              New Session
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode("JOIN")}
+              className={`px-2.5 py-1 rounded text-xs font-bold flex items-center gap-1 ${
+                mode === "JOIN" ? "bg-sky-500 text-slate-950" : "bg-slate-800 text-slate-300"
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" /> Join by Code
+            </button>
+            {canClose && onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="ml-2 p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white"
+                title="Return to current game"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
+
+        {mode === "JOIN" ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1">
+                  Controller Name
+                </label>
+                <input
+                  type="text"
+                  value={playerName}
+                  onChange={(e) => setPlayerName(e.target.value)}
+                  className="w-full bg-[#060a10] border border-slate-700 rounded px-2.5 py-2 text-xs text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1">
+                  Session Code
+                </label>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    placeholder="e.g. A1B2C3"
+                    value={joinCode}
+                    onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                    className="flex-1 bg-[#060a10] border border-slate-700 rounded px-2.5 py-2 text-xs text-slate-100 uppercase"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setJoinError(null);
+                      try {
+                        const r = await fetch(`/api/session/${joinCode.trim()}`);
+                        if (!r.ok) throw new Error("Session not found");
+                        const d = await r.json();
+                        setJoinRoster(d.sector_roster || []);
+                        setJoinMaxHumans(d.max_humans || 1);
+                        const firstAi = (d.sector_roster || []).find((s: SectorAssignment) => s.owner_type === "AI");
+                        setJoinSectorId(firstAi?.sector_id || "");
+                      } catch {
+                        setJoinError("Session code not found");
+                        setJoinRoster([]);
+                      }
+                    }}
+                    className="px-3 py-2 rounded bg-slate-800 hover:bg-slate-700 text-xs font-bold text-sky-300"
+                  >
+                    Lookup
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {joinError && <div className="text-xs text-red-400">{joinError}</div>}
+
+            {joinRoster.length > 0 && (
+              <div>
+                <div className="text-[11px] font-bold text-slate-400 uppercase mb-1.5">
+                  Select an AI Sector to Replace (Max {joinMaxHumans} Human Controllers)
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-60 overflow-y-auto">
+                  {joinRoster.map((s) => (
+                    <button
+                      key={s.sector_id}
+                      type="button"
+                      disabled={s.owner_type === "HUMAN"}
+                      onClick={() => setJoinSectorId(s.sector_id)}
+                      className={`p-2 rounded border text-left text-xs ${
+                        s.owner_type === "HUMAN"
+                          ? "bg-slate-900/40 border-slate-800 text-slate-500 cursor-not-allowed"
+                          : joinSectorId === s.sector_id
+                          ? "bg-sky-950/70 border-sky-400 text-white"
+                          : "bg-[#060a10] border-slate-800 text-slate-300 hover:border-slate-600"
+                      }`}
+                    >
+                      <div className="font-bold">{s.sector_name}</div>
+                      <div className="text-[10px]">
+                        {s.owner_type === "HUMAN" ? `HUMAN: ${s.player_name}` : "AI Controller (Available)"}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-4 flex justify-end">
+                  <button
+                    type="button"
+                    disabled={loading || !joinSectorId || !onJoin}
+                    onClick={() =>
+                      onJoin?.({
+                        session_code: joinCode.trim(),
+                        sector_id: joinSectorId,
+                        player_name: playerName || "Controller",
+                      })
+                    }
+                    className="px-5 py-2 rounded bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-bold text-sm"
+                  >
+                    JOIN SECTOR
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="mb-3">
+              <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1">
+                Controller Name (Lead Player)
+              </label>
+              <input
+                type="text"
+                value={playerName}
+                onChange={(e) => setPlayerName(e.target.value)}
+                className="w-64 bg-[#060a10] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
+              />
+            </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
           <div>
@@ -308,6 +462,7 @@ export const SetupModal: React.FC<Props> = ({ onStart, loading }) => {
                 sector_id: sectorId,
                 tier,
                 duration_min: durationMin,
+                player_name: playerName || "Controller 1",
                 seed: seed ? Number(seed) : undefined,
                 realism,
               })
@@ -318,6 +473,8 @@ export const SetupModal: React.FC<Props> = ({ onStart, loading }) => {
             {loading ? "Generating from Parquet..." : "LAUNCH SCENARIO"}
           </button>
         </div>
+          </>
+        )}
       </div>
     </div>
   );

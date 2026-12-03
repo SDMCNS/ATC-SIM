@@ -470,6 +470,7 @@ def generate_scenario(req: ScenarioRequest) -> Tuple[AirspaceEnvironment, List[S
                 exit_fl=exit_fl,
                 planned_route=planned_wps,
                 dct_options=dct_opts,
+                controller_sector_id=active_sec.sector_id,
                 fpl=fpl_data,
                 planned_sector_dist_nm=round(planned_dist, 2),
                 actual_sector_dist_nm=round(actual_dist, 2),

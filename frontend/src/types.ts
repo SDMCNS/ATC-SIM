@@ -213,6 +213,47 @@ export interface WeatherCell {
   top_fl: number;
 }
 
+export interface SectorAssignment {
+  sector_id: string;
+  sector_name: string;
+  owner_type: "HUMAN" | "AI";
+  player_id?: string | null;
+  player_name: string;
+  ready: boolean;
+}
+
+export interface ABIMessage {
+  abi_id: string;
+  flight_id: string;
+  callsign: string;
+  ac_type: string;
+  from_sector: string;
+  to_sector: string;
+  copn_fix: string;
+  entry_lat: number;
+  entry_lon: number;
+  eta_sec: number;
+  expected_fl: number;
+  entry_mode: EntryExitMode;
+  expected_path: LatLon[];
+  exit_fix: string;
+  exit_fl: number;
+}
+
+export interface ExitProposal {
+  proposal_id: string;
+  flight_id: string;
+  callsign: string;
+  sector_id: string;
+  from_fir: string;
+  old_exit_fix: string;
+  new_exit_fix: string;
+  new_exit_lat: number;
+  new_exit_lon: number;
+  created_at: number;
+  status: string;
+}
+
 export interface WhatIfClearance {
   flight_id: string;
   heading_deg?: number;
@@ -231,6 +272,8 @@ export interface ScoreBreakdown {
   missed_readback_penalties: number;
   separation_lost_penalties: number;
   separation_lost_count: number;
+  coordination_bonus?: number;
+  coordination_penalties?: number;
   player_total_nm: number;
   actual_benchmark_nm: number;
   planned_benchmark_nm: number;
@@ -249,6 +292,13 @@ export interface SimStateSnapshot {
   duration_sec: number;
   paused: boolean;
   speed_multiplier: number;
+  session_started?: boolean;
+  speed_locked?: boolean;
+  lead_player_id?: string | null;
+  my_sector_id?: string | null;
+  sector_roster?: SectorAssignment[];
+  abi_messages?: ABIMessage[];
+  exit_proposals?: ExitProposal[];
   game_over: boolean;
   game_over_reason?: string | null;
   separation_lost: boolean;
