@@ -133,6 +133,7 @@ export interface SimAircraft {
   cleared_mach?: number | null;
   holding_fix?: string | null;
   control_state: ControlState;
+  controller_sector_id?: string | null;
   handover_status?: "ATTENTION" | "ON_COURSE" | "INBOUND";
   entry_mode: EntryExitMode;
   exit_mode: EntryExitMode;

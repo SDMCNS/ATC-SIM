@@ -70,6 +70,11 @@ def test_multiplayer_join_ready_gate_and_speed_lock():
     )
     assert j.status_code == 200
     p2_id = j.json()["player_id"]
+    p2_sector_flights = [
+        a for a in j.json()["snapshot"]["aircraft"]
+        if a["controller_sector_id"] == ai_slot["sector_id"]
+    ]
+    assert len(p2_sector_flights) >= 1
 
     # Cannot unpause before all human players are ready
     blocked = client.post(f"/api/sim/{sid}/control", json={"paused": False, "player_id": lead_id})

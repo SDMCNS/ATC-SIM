@@ -19,6 +19,7 @@ from .config import (
     NON_RVSM_VERTICAL_SEP_FT,
     SEPARATION_LOSS_PENALTY,
     STCA_LOOKAHEAD_SEC,
+    TIER_PRESETS,
     TMA_H_SEP_NM,
     VERTICAL_SEP_FT,
     WAKE_MINIMA_NM,
@@ -104,7 +105,14 @@ class SimEngine:
         self.fix_lookup: Dict[str, NavFix] = {f.ident: f for f in env.fixes}
         self.realism = realism
 
-        self.pending_spawns: List[SimAircraft] = list(scenario_aircraft)
+        self.pending_spawns: List[SimAircraft] = [a for a in scenario_aircraft if a.spawn_time_sec < 999000]
+        self.reserve_pool: Dict[str, List[SimAircraft]] = {s.sector_id: [] for s in env.sectors}
+        for a in scenario_aircraft:
+            if a.spawn_time_sec >= 999000:
+                sid = a.controller_sector_id or self.active_sector.sector_id
+                self.reserve_pool.setdefault(sid, []).append(a)
+        preset = TIER_PRESETS.get(realism.tier, TIER_PRESETS[1])
+        self.max_per_sector: int = max(3, min(10, preset["target_ac_count"] // 2))
         self.aircraft: Dict[str, SimAircraft] = {}
         self.comms = CommsManager(rng=self.rng)
         self.score = ScoreBreakdown()
@@ -276,6 +284,7 @@ class SimEngine:
             return
 
         self.sim_time_sec += dt_sec
+        self._replenish_sectors()
         self._spawn_due_aircraft()
         self._emit_abi_messages()
 
@@ -380,9 +389,11 @@ class SimEngine:
         step_nm = ac.gs_kts * (dt_sec / 3600.0)
         new_lat, new_lon = destination_point(ac.lat, ac.lon, track_deg, step_nm)
 
+        ac_sec = self.sector_map.get(ac.controller_sector_id or "") or self.active_sector
+        ac_poly = self.sector_polys.get(ac_sec.sector_id) or self.sector_poly
         in_3d = (
-            self.active_sector.min_fl <= ac.fl <= self.active_sector.max_fl
-            and self.sector_poly.contains(Point(new_lon, new_lat))
+            ac_sec.min_fl <= ac.fl <= ac_sec.max_fl
+            and ac_poly.contains(Point(new_lon, new_lat))
         )
 
         if in_3d and ac.enter_time_sec is None:
@@ -513,6 +524,24 @@ class SimEngine:
             self.sim_time_sec,
             f"PAN-PAN {ac.callsign}: GNSS/FMS FAILURE — UNABLE WAYPOINTS, VECTOR VIA HEADING!",
         )
+
+    def _replenish_sectors(self) -> None:
+        """Match incoming aircraft pace to exiting aircraft pace per sector."""
+        for sid in self.sector_roster:
+            active_cnt = sum(
+                1 for a in self.aircraft.values()
+                if a.controller_sector_id == sid and a.control_state != ControlState.EXITED
+            )
+            queued_cnt = sum(
+                1 for a in self.pending_spawns
+                if a.controller_sector_id == sid
+            )
+            pool = self.reserve_pool.get(sid, [])
+            while active_cnt + queued_cnt < self.max_per_sector and pool:
+                nxt = pool.pop(0)
+                nxt.spawn_time_sec = self.sim_time_sec + 45.0
+                self.pending_spawns.append(nxt)
+                queued_cnt += 1
 
     def _emit_abi_messages(self) -> None:
         """Emit Advance Boundary Information (ABI) 4 minutes before inbound aircraft enter."""
@@ -779,6 +808,7 @@ class SimEngine:
             speed_locked=self.speed_locked,
             lead_player_id=self.lead_player_id,
             my_sector_id=my_sector_id,
+            max_per_sector=self.max_per_sector,
             sector_roster=list(self.sector_roster.values()),
             abi_messages=abis,
             exit_proposals=props,

@@ -4,6 +4,7 @@ import { ABIMessage, ConflictAlert, SimAircraft } from "../types";
 
 interface Props {
   aircraft: SimAircraft[];
+  mySectorId?: string | null;
   abiMessages?: ABIMessage[];
   conflicts: ConflictAlert[];
   selectedFlightId: string | null;
@@ -22,6 +23,7 @@ interface Props {
 
 export const FlightStrips: React.FC<Props> = ({
   aircraft,
+  mySectorId,
   abiMessages = [],
   conflicts,
   selectedFlightId,
@@ -37,9 +39,12 @@ export const FlightStrips: React.FC<Props> = ({
   listeningFlightId,
   onPttClick,
 }) => {
-  const inbound = aircraft.filter((a) => a.control_state === "INBOUND");
-  const controlled = aircraft.filter((a) => a.control_state === "CONTROLLED");
-  const outbound = aircraft.filter((a) => a.control_state === "OUTBOUND");
+  const sectorAircraft = mySectorId
+    ? aircraft.filter((a) => !a.controller_sector_id || a.controller_sector_id === mySectorId)
+    : aircraft;
+  const inbound = sectorAircraft.filter((a) => a.control_state === "INBOUND");
+  const controlled = sectorAircraft.filter((a) => a.control_state === "CONTROLLED");
+  const outbound = sectorAircraft.filter((a) => a.control_state === "OUTBOUND");
 
   const conflictMap = new Map<string, { severity: string; other: string; timeSec: number }>();
   for (const c of conflicts) {

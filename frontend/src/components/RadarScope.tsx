@@ -507,6 +507,9 @@ export const RadarScope: React.FC<Props> = ({
     const sepNm = activeSector.sector_type === "TMA" ? 3.0 : 5.0;
     for (const ac of aircraft) {
       let exitAlpha = 1.0;
+      if (ac.controller_sector_id && ac.controller_sector_id !== activeSector.sector_id) {
+        exitAlpha = 0.35; // Adjacent sector / AI traffic dimmed
+      }
       if (ac.control_state === "EXITED") {
         const age = simTimeSec - (ac.exit_time_sec ?? simTimeSec);
         if (age > 60.0) continue;

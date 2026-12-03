@@ -536,6 +536,7 @@ export function App() {
             <div className="flex-1 overflow-hidden">
               <FlightStrips
                 aircraft={snapshot.aircraft}
+                mySectorId={snapshot.my_sector_id || activeSector?.sector_id}
                 abiMessages={snapshot.abi_messages || []}
                 conflicts={snapshot.conflicts}
                 selectedFlightId={selectedFlightId}

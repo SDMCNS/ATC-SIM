@@ -367,6 +367,7 @@ class SimStateSnapshot(BaseModel):
     speed_locked: bool = False
     lead_player_id: Optional[str] = None
     my_sector_id: Optional[str] = None
+    max_per_sector: int = 5
     sector_roster: List[SectorAssignment] = Field(default_factory=list)
     abi_messages: List[ABIMessage] = Field(default_factory=list)
     exit_proposals: List[ExitProposal] = Field(default_factory=list)
