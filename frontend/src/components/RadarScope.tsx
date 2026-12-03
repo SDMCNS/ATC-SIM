@@ -11,6 +11,10 @@ import {
   WhatIfClearance,
 } from "../types";
 
+export type RadarFocusTrigger =
+  | { kind: "FLIGHT"; lat: number; lon: number; ts: number }
+  | { kind: "SECTOR"; ts: number };
+
 interface Props {
   airspace: AirspaceEnvironment;
   aircraft: SimAircraft[];
@@ -21,6 +25,7 @@ interface Props {
   ltcdFlightId?: string | null;
   hoveredRequest?: PilotRequest | null;
   whatIfClearance?: WhatIfClearance | null;
+  focusTrigger?: RadarFocusTrigger | null;
   onSelectFlight: (fid: string | null) => void;
   onSelectFix?: (fixIdent: string) => void;
   ptlMinutes: number;
@@ -162,6 +167,22 @@ function destinationPoint(lat: number, lon: number, brgDeg: number, distNm: numb
   return { lat: (lat2 * 180) / Math.PI, lon: (lon2 * 180) / Math.PI };
 }
 
+function pointToSegmentDistPx(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
 function pointInPolygon(lat: number, lon: number, poly: LatLon[]): boolean {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -183,6 +204,7 @@ export const RadarScope: React.FC<Props> = ({
   ltcdFlightId,
   hoveredRequest,
   whatIfClearance,
+  focusTrigger,
   onSelectFlight,
   onSelectFix,
   ptlMinutes,
@@ -203,6 +225,9 @@ export const RadarScope: React.FC<Props> = ({
   const [pxPerNm, setPxPerNm] = useState<number>(3.4);
   const [hoveredFlightId, setHoveredFlightId] = useState<string | null>(null);
   const [labelOffsets, setLabelOffsets] = useState<Record<string, { dx: number; dy: number }>>({});
+  const [attachedQdms, setAttachedQdms] = useState<
+    { id: string; flightA: string; flightB: string }[]
+  >([]);
   const [dragging, setDragging] = useState<{
     mode: "PAN" | "QDM" | "LABEL";
     startX: number;
@@ -210,6 +235,7 @@ export const RadarScope: React.FC<Props> = ({
     origCenter: LatLon;
     qdmStart?: LatLon;
     qdmEnd?: LatLon;
+    qdmStartFlightId?: string | null;
     flightId?: string;
     origOffset?: { dx: number; dy: number };
   } | null>(null);
@@ -218,6 +244,27 @@ export const RadarScope: React.FC<Props> = ({
     setCenter(activeSector.center);
     setPxPerNm(activeSector.sector_type === "TMA" ? 7.5 : 3.4);
   }, [activeSector.sector_id]);
+
+  useEffect(() => {
+    if (!focusTrigger || !canvasRef.current) return;
+    const w = canvasRef.current.width || 800;
+    const h = canvasRef.current.height || 600;
+    if (focusTrigger.kind === "FLIGHT") {
+      setCenter({ lat: focusTrigger.lat, lon: focusTrigger.lon });
+      // 40 NM radius => 80 NM diameter across the smaller viewport dimension
+      const zoom = Math.min(w, h) / 80.0;
+      setPxPerNm(Math.max(0.8, Math.min(20.0, zoom)));
+    } else if (focusTrigger.kind === "SECTOR") {
+      setCenter(activeSector.center);
+      const lats = activeSector.polygon.map((p) => p.lat);
+      const lons = activeSector.polygon.map((p) => p.lon);
+      const latSpanNm = Math.max(10, (Math.max(...lats) - Math.min(...lats)) * NM_PER_DEG_LAT);
+      const cLat = Math.cos((activeSector.center.lat * Math.PI) / 180);
+      const lonSpanNm = Math.max(10, (Math.max(...lons) - Math.min(...lons)) * NM_PER_DEG_LAT * cLat);
+      const zoom = Math.min(w / (lonSpanNm * 1.25), h / (latSpanNm * 1.25));
+      setPxPerNm(Math.max(0.8, Math.min(20.0, zoom)));
+    }
+  }, [focusTrigger]);
 
   const cosLat = Math.cos((center.lat * Math.PI) / 180);
 
@@ -554,15 +601,55 @@ export const RadarScope: React.FC<Props> = ({
       const clStr = String(ac.cleared_fl).padStart(3, "0");
       const gsStr = String(Math.round(ac.gs_kts / 10)).padStart(2, "0");
       const vBadge = ac.cpdlc_equipped ? "" : " [V]";
+      const nonRvsm = ac.fpl ? !ac.fpl.rvsm_capable : false;
+
+      // Dull red border around label for GNSS failure
+      if (ac.gnss_failure) {
+        const boxW = Math.round(112 * fs);
+        const boxH = Math.round(38 * fs);
+        ctx.fillStyle = "rgba(69, 10, 10, 0.35)";
+        ctx.fillRect(bx - 4, by - Math.round(11 * fs), boxW, boxH);
+        ctx.strokeStyle = "#991b1b";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(bx - 4, by - Math.round(11 * fs), boxW, boxH);
+      }
+
+      // Top-line indicators: Yellow diamond (CPDLC) & Red dot (RVSM incapable)
+      let textX = bx;
+      const iconY = by - Math.round(3.5 * fs);
+      if (ac.cpdlc_equipped) {
+        const r = 3.5 * fs;
+        ctx.fillStyle = "#facc15";
+        ctx.beginPath();
+        ctx.moveTo(textX + r, iconY - r);
+        ctx.lineTo(textX + r * 2, iconY);
+        ctx.lineTo(textX + r, iconY + r);
+        ctx.lineTo(textX, iconY);
+        ctx.closePath();
+        ctx.fill();
+        textX += Math.round(r * 2 + 3);
+      }
+      if (nonRvsm) {
+        const r = 3 * fs;
+        ctx.fillStyle = "#ef4444";
+        ctx.beginPath();
+        ctx.arc(textX + r, iconY, r, 0, Math.PI * 2);
+        ctx.fill();
+        textX += Math.round(r * 2 + 3);
+      }
 
       ctx.fillStyle = isSelected ? "#ffffff" : color;
       ctx.font = `bold ${fpx(11)}`;
-      ctx.fillText(`${ac.callsign} ${ac.ac_type}${vBadge}`, bx, by);
+      ctx.fillText(`${ac.callsign} ${ac.ac_type}${vBadge}`, textX, by);
       ctx.font = fpx(10);
       ctx.fillStyle = pal.dataLine2;
       ctx.fillText(`${flStr}${arrow}${clStr} N${gsStr}`, bx, by + Math.round(12 * fs));
       ctx.fillStyle = pal.dataLine3;
-      ctx.fillText(`→${ac.exit_fix} (${ac.exit_fl})`, bx, by + Math.round(23 * fs));
+      ctx.fillText(
+        ac.gnss_failure ? `HDG ONLY →${ac.exit_fix}` : `→${ac.exit_fix} (${ac.exit_fl})`,
+        bx,
+        by + Math.round(23 * fs)
+      );
       ctx.restore();
     }
 
@@ -976,6 +1063,42 @@ export const RadarScope: React.FC<Props> = ({
       }
     }
 
+    // Attached Real-Time QDMs between aircraft/labels (double-click line to cancel)
+    for (const q of attachedQdms) {
+      const a = aircraft.find((ac) => ac.flight_id === q.flightA && ac.control_state !== "EXITED");
+      const b = aircraft.find((ac) => ac.flight_id === q.flightB && ac.control_state !== "EXITED");
+      if (!a || !b) continue;
+      const pA = toScreen(a.lat, a.lon, w, h);
+      const pB = toScreen(b.lat, b.lon, w, h);
+      const hDist = haversineNm({ lat: a.lat, lon: a.lon }, { lat: b.lat, lon: b.lon });
+      const vDist = Math.abs(a.fl - b.fl) * 100;
+      const brg = bearingDeg({ lat: a.lat, lon: a.lon }, { lat: b.lat, lon: b.lon });
+      const isCrit = hDist < sepNm && vDist < 1000;
+      const isWarn = hDist < sepNm * 1.1 && vDist < 1100;
+      const qColor = isCrit ? "#ef4444" : isWarn ? "#fb923c" : "#facc15";
+
+      ctx.strokeStyle = qColor;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      ctx.moveTo(pA.x, pA.y);
+      ctx.lineTo(pB.x, pB.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const mx = (pA.x + pB.x) / 2;
+      const my = (pA.y + pB.y) / 2;
+      const label = `${Math.round(brg).toString().padStart(3, "0")}° ${hDist.toFixed(1)}NM / ${Math.round(vDist)}ft`;
+      ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+      ctx.fillRect(mx - 65, my - 10, 145, 18);
+      ctx.strokeStyle = qColor;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(mx - 65, my - 10, 145, 18);
+      ctx.fillStyle = qColor;
+      ctx.font = `bold ${fpx(10)}`;
+      ctx.fillText(label, mx - 60, my + 3);
+    }
+
     // QDM Ruler overlay
     if (dragging?.mode === "QDM" && dragging.qdmStart && dragging.qdmEnd) {
       const p1 = toScreen(dragging.qdmStart.lat, dragging.qdmStart.lon, w, h);
@@ -1015,6 +1138,7 @@ export const RadarScope: React.FC<Props> = ({
     hoveredRequest,
     whatIfClearance,
     labelOffsets,
+    attachedQdms,
     center,
     pxPerNm,
     ptlMinutes,
@@ -1027,6 +1151,19 @@ export const RadarScope: React.FC<Props> = ({
     dragging,
   ]);
 
+  const findAircraftAtScreen = (x: number, y: number, w: number, h: number): SimAircraft | null => {
+    for (const ac of aircraft) {
+      if (ac.control_state === "EXITED") continue;
+      const pt = toScreen(ac.lat, ac.lon, w, h);
+      if (Math.hypot(pt.x - x, pt.y - y) <= 18) return ac;
+      const off = labelOffsets[ac.flight_id] || { dx: 14, dy: -16 };
+      const bx = pt.x + off.dx;
+      const by = pt.y + off.dy;
+      if (x >= bx - 6 && x <= bx + 125 && y >= by - 14 && y <= by + 30) return ac;
+    }
+    return null;
+  };
+
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -1035,7 +1172,10 @@ export const RadarScope: React.FC<Props> = ({
     const y = e.clientY - rect.top;
 
     if (e.shiftKey || qdmMode) {
-      const ll = toLatLon(x, y, canvas.width, canvas.height);
+      const hitAc = findAircraftAtScreen(x, y, canvas.width, canvas.height);
+      const ll = hitAc
+        ? { lat: hitAc.lat, lon: hitAc.lon }
+        : toLatLon(x, y, canvas.width, canvas.height);
       setDragging({
         mode: "QDM",
         startX: x,
@@ -1043,6 +1183,7 @@ export const RadarScope: React.FC<Props> = ({
         origCenter: center,
         qdmStart: ll,
         qdmEnd: ll,
+        qdmStartFlightId: hitAc?.flight_id || null,
       });
       return;
     }
@@ -1127,7 +1268,52 @@ export const RadarScope: React.FC<Props> = ({
     }
   };
 
-  const handleMouseUp = () => setDragging(null);
+  const handleMouseUp = (e?: React.MouseEvent<HTMLCanvasElement>) => {
+    if (
+      e &&
+      canvasRef.current &&
+      dragging?.mode === "QDM" &&
+      dragging.qdmStartFlightId
+    ) {
+      const rect = canvasRef.current.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const endAc = findAircraftAtScreen(x, y, canvasRef.current.width, canvasRef.current.height);
+      if (endAc && endAc.flight_id !== dragging.qdmStartFlightId) {
+        const aId = dragging.qdmStartFlightId;
+        const bId = endAc.flight_id;
+        setAttachedQdms((prev) => {
+          const exists = prev.some(
+            (q) => (q.flightA === aId && q.flightB === bId) || (q.flightA === bId && q.flightB === aId)
+          );
+          if (exists) return prev;
+          return [...prev, { id: `${aId}_${bId}`, flightA: aId, flightB: bId }];
+        });
+      }
+    }
+    setDragging(null);
+  };
+
+  const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!canvasRef.current) return;
+    const rect = canvasRef.current.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const w = canvasRef.current.width;
+    const h = canvasRef.current.height;
+
+    const toRemove = attachedQdms.find((q) => {
+      const a = aircraft.find((ac) => ac.flight_id === q.flightA);
+      const b = aircraft.find((ac) => ac.flight_id === q.flightB);
+      if (!a || !b) return false;
+      const pA = toScreen(a.lat, a.lon, w, h);
+      const pB = toScreen(b.lat, b.lon, w, h);
+      return pointToSegmentDistPx(x, y, pA.x, pA.y, pB.x, pB.y) <= 14;
+    });
+    if (toRemove) {
+      setAttachedQdms((prev) => prev.filter((q) => q.id !== toRemove.id));
+    }
+  };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.preventDefault();
@@ -1155,7 +1341,8 @@ export const RadarScope: React.FC<Props> = ({
       ref={canvasRef}
       onMouseDown={handleMouseDown}
       onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
+      onMouseUp={(e) => handleMouseUp(e)}
+      onDoubleClick={handleDoubleClick}
       onContextMenu={handleContextMenu}
       onMouseLeave={() => {
         handleMouseUp();

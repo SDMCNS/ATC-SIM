@@ -117,6 +117,8 @@ export interface SimAircraft {
   adep: string;
   ades: string;
   cpdlc_equipped: boolean;
+  gnss_failure?: boolean;
+  failure_type?: string | null;
   lat: number;
   lon: number;
   fl: number;

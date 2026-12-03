@@ -85,6 +85,15 @@ export const LegendModal: React.FC<Props> = ({ open, onClose }) => {
             </div>
             <ul className="space-y-1.5 text-slate-300">
               <li>
+                <b>◆ (Yellow Diamond)</b>: CPDLC equipped (top line of label).
+              </li>
+              <li>
+                <b>● (Red Dot)</b>: RVSM incapable — requires 2,000 ft separation.
+              </li>
+              <li>
+                <b>Dull Red Label Border</b>: GNSS/FMS failure — vector via HDG only.
+              </li>
+              <li>
                 <b>[V]</b>: Voice-only aircraft (not CPDLC equipped).
               </li>
               <li>

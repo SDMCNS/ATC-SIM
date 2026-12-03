@@ -229,6 +229,8 @@ class SimAircraft(BaseModel):
     adep: str
     ades: str
     cpdlc_equipped: bool = True
+    gnss_failure: bool = False
+    failure_type: Optional[str] = None
 
     # Current 4D state
     lat: float

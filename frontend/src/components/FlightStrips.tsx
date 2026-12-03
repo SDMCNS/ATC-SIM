@@ -1,5 +1,5 @@
 import React from "react";
-import { AlertTriangle, ArrowRight, Check, Crosshair, Mic, Send } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, Crosshair, LocateFixed, Mic, Send } from "lucide-react";
 import { ConflictAlert, SimAircraft } from "../types";
 
 interface Props {
@@ -9,6 +9,8 @@ interface Props {
   ltcdFlightId?: string | null;
   onSelectFlight: (fid: string) => void;
   onToggleLtcd?: (fid: string) => void;
+  onHoverLtcd?: (fid: string | null) => void;
+  onFocusFlight?: (ac: SimAircraft) => void;
   onAccept: (fid: string) => void;
   onHandoff: (fid: string) => void;
   voiceRtEnabled?: boolean;
@@ -23,6 +25,8 @@ export const FlightStrips: React.FC<Props> = ({
   ltcdFlightId,
   onSelectFlight,
   onToggleLtcd,
+  onHoverLtcd,
+  onFocusFlight,
   onAccept,
   onHandoff,
   voiceRtEnabled,
@@ -102,6 +106,11 @@ export const FlightStrips: React.FC<Props> = ({
                 VOICE
               </span>
             )}
+            {ac.gnss_failure && (
+              <span className="text-[9px] px-1 rounded bg-red-900/80 text-red-200 border border-red-700 font-bold">
+                GNSS FAIL
+              </span>
+            )}
             {conf && (
               <span
                 className={`text-[10px] px-1 rounded font-bold flex items-center gap-0.5 ${
@@ -131,8 +140,23 @@ export const FlightStrips: React.FC<Props> = ({
           </span>
 
           <div className="flex items-center gap-1">
+            {onFocusFlight && ac.control_state !== "EXITED" && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onFocusFlight(ac);
+                }}
+                className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 text-[10px] flex items-center gap-0.5"
+                title="Focus & Zoom to Flight (40 NM radius)"
+              >
+                <LocateFixed className="w-2.5 h-2.5" /> Focus
+              </button>
+            )}
+
             {onToggleLtcd && ac.control_state !== "EXITED" && (
               <button
+                onMouseEnter={() => onHoverLtcd?.(ac.flight_id)}
+                onMouseLeave={() => onHoverLtcd?.(null)}
                 onClick={(e) => {
                   e.stopPropagation();
                   onToggleLtcd(ac.flight_id);
@@ -142,7 +166,7 @@ export const FlightStrips: React.FC<Props> = ({
                     ? "bg-yellow-400 text-slate-950"
                     : "bg-slate-800 hover:bg-slate-700 text-yellow-300"
                 }`}
-                title="Long-Term Conflict Detection (15m trajectory & crossing traffic)"
+                title="Hover or click for Long-Term Conflict Detection (15m trajectory & crossing traffic)"
               >
                 <Crosshair className="w-2.5 h-2.5" /> LTCD
               </button>

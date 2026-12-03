@@ -75,6 +75,10 @@ class CommsManager:
     ) -> Tuple[bool, str]:
         """Queue a CPDLC or Voice clearance. Returns (accepted, message)."""
         perf = get_aircraft_perf(ac.ac_type)
+        if ac.gnss_failure and (cmd.direct_fix or cmd.resume_nav):
+            msg = f"UNABLE {cmd.direct_fix or 'OWN NAV'} — GNSS/FMS FAILURE, VECTOR VIA HEADING"
+            self.log(sim_time, f"{ac.callsign} ({cmd.channel.value}): {msg}")
+            return False, msg
         unable_reason = validate_clearance_limits(perf, cmd.target_fl, cmd.target_ias, cmd.target_mach)
         if unable_reason:
             self.log(sim_time, f"{ac.callsign} ({cmd.channel.value}): {unable_reason}")

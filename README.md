@@ -48,10 +48,13 @@ Built-in reference modal explaining target colors, data blocks, airspace layers,
   - **Voice (R/T)**: Higher penalty, **3s fast reaction**, optional frequency blocking, and **pilot readback errors** — catch and correct misread clearances before they take effect, or the aircraft flies the wrong clearance.
 - **3D Separation, MTCD, LTCD & Safety**:
   - **5-minute MTCD** projects flights (clamped to their assigned `cleared_fl`) and highlights pairs projected to come within **separation minima + 10%** (`5.5 NM` & `1,100 ft` RVSM / `2,200 ft` non-RVSM) in the sidebar strips, 3D vertical profile, and HUD.
-  - **15-minute LTCD** button on each flight strip highlights the aircraft's future trajectory and any crossing traffic.
+  - **15-minute LTCD**: Hovering (or clicking) **LTCD** on any flight strip highlights the aircraft's future trajectory and any crossing traffic.
   - **2-minute STCA** urgent alerts; any simultaneous Loss of Separation (`5 NM` en-route / `3 NM` TMA **AND** `1,000 ft` vertical, or `2,000 ft` for non-RVSM flights) or active SUA penetration deducts **500 points** and raises a **SEPARATION LOST** flag in the HUD and debrief.
+  - **Radar Label Indicators & Rare Failures**: Yellow diamond (`◆`) for CPDLC, red dot (`●`) for RVSM-incapable, and a dull red label border for rare **GNSS/FMS failures** (requiring heading-only vectoring).
 - **Controller Ergonomics & Previews**:
   - **What-If Clearance Probe**: Typing a `FL`, `HDG`, or selecting a `DCT` fix previews the trial trajectory and potential conflicts before transmitting.
+  - **Attached Real-Time QDM**: `Shift+Drag` (or QDM toggle) between two aircraft/labels attaches a live bearing/NM/ft separation line; double-click the line to cancel.
+  - **Focus Controls**: **Focus** on a strip zooms to a `40 NM` radius around that flight; **Sector** in the HUD re-centers and fits the active sector.
   - **Draggable Data Blocks** to declutter busy sectors, **Right-Click Fix** for instant `DCT`, and **Keyboard Shortcuts** (`Space` Pause/Play, `1/2/3` Speed, `Q` QDM, `H` Halos, `A` Accept, `T` Handoff).
 - **Experimental Voice R/T (TTS + STT)**:
   - Optional Push-To-Talk (`PTT`) per-strip microphone input (with optional `/api/voice/transcribe` offline STT hook + automatic phraseology bar fallback) + Web Speech API pilot readbacks, plus **Expert Mode** (audio-only voice).

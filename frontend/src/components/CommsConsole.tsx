@@ -223,18 +223,25 @@ export const CommsConsole: React.FC<Props> = ({
         </div>
 
         <div className="text-[10px] text-slate-400">
-          {channel === "CPDLC"
-            ? "Clear, 15–60s lead time, low penalty"
-            : voiceBusy
-            ? "VOICE CHANNEL BUSY..."
-            : "Fast 3s reaction, watch pilot readback!"}
+          {selectedAc?.gnss_failure ? (
+            <span className="text-red-400 font-bold">
+              GNSS/FMS FAILURE — Vector via HEADING only (unable DCT/waypoints)
+            </span>
+          ) : channel === "CPDLC" ? (
+            "Clear, 15–60s lead time, low penalty"
+          ) : voiceBusy ? (
+            "VOICE CHANNEL BUSY..."
+          ) : (
+            "Fast 3s reaction, watch pilot readback!"
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-1.5 text-xs">
           <select
+            disabled={Boolean(selectedAc?.gnss_failure)}
             value={directFix}
             onChange={(e) => setDirectFix(e.target.value)}
-            className="bg-[#060a10] border border-slate-700 rounded px-2 py-1 text-slate-100"
+            className="bg-[#060a10] border border-slate-700 rounded px-2 py-1 text-slate-100 disabled:opacity-40"
           >
             <option value="">DCT Fix (±25 NM)...</option>
             {(selectedAc?.dct_options || (selectedAc ? [selectedAc.exit_fix] : [])).map((fx) => (
@@ -267,7 +274,7 @@ export const CommsConsole: React.FC<Props> = ({
         </div>
 
         <div className="flex gap-1.5">
-          {selectedAc && (
+          {selectedAc && !selectedAc.gnss_failure && (
             <>
               <button
                 type="button"

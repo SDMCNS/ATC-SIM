@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BookOpen,
   FastForward,
+  Maximize2,
   Pause,
   Play,
   Ruler,
@@ -15,7 +16,7 @@ import { DebriefModal } from "./components/DebriefModal";
 import { FlightStrips } from "./components/FlightStrips";
 import { FplPane } from "./components/FplPane";
 import { LegendModal } from "./components/LegendModal";
-import { RadarScope } from "./components/RadarScope";
+import { RadarFocusTrigger, RadarScope } from "./components/RadarScope";
 import { SetupModal } from "./components/SetupModal";
 import { VerticalProfile } from "./components/VerticalProfile";
 import {
@@ -41,6 +42,8 @@ export function App() {
   const [loading, setLoading] = useState(false);
   const [selectedFlightId, setSelectedFlightId] = useState<string | null>(null);
   const [ltcdFlightId, setLtcdFlightId] = useState<string | null>(null);
+  const [hoveredLtcdFlightId, setHoveredLtcdFlightId] = useState<string | null>(null);
+  const [focusTrigger, setFocusTrigger] = useState<RadarFocusTrigger | null>(null);
   const [prefillFix, setPrefillFix] = useState<string | null>(null);
 
   // Radar HMI toggles
@@ -304,6 +307,13 @@ export function App() {
         {/* Radar Tools */}
         <div className="flex items-center gap-1.5">
           <button
+            onClick={() => setFocusTrigger({ kind: "SECTOR", ts: Date.now() })}
+            className="px-2 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[11px] text-sky-300 flex items-center gap-1"
+            title="Zoom & Center on Active Sector"
+          >
+            <Maximize2 className="w-3 h-3" /> Sector
+          </button>
+          <button
             onClick={() => setQdmMode((v) => !v)}
             className={`px-2 py-1 rounded border text-[11px] flex items-center gap-1 ${
               qdmMode ? "bg-amber-500 text-slate-950 border-amber-400 font-bold" : "bg-slate-900 border-slate-700 text-slate-300"
@@ -484,9 +494,14 @@ export function App() {
                 aircraft={snapshot.aircraft}
                 conflicts={snapshot.conflicts}
                 selectedFlightId={selectedFlightId}
-                ltcdFlightId={ltcdFlightId}
+                ltcdFlightId={hoveredLtcdFlightId || ltcdFlightId}
                 onSelectFlight={setSelectedFlightId}
                 onToggleLtcd={(fid) => setLtcdFlightId((prev) => (prev === fid ? null : fid))}
+                onHoverLtcd={setHoveredLtcdFlightId}
+                onFocusFlight={(ac) => {
+                  setSelectedFlightId(ac.flight_id);
+                  setFocusTrigger({ kind: "FLIGHT", lat: ac.lat, lon: ac.lon, ts: Date.now() });
+                }}
                 onAccept={(fid) => postAction(`/api/sim/${sessionId}/accept/${fid}`)}
                 onHandoff={(fid) => postAction(`/api/sim/${sessionId}/handoff/${fid}`)}
                 voiceRtEnabled={voiceRtEnabled}
@@ -570,9 +585,10 @@ export function App() {
               weatherCells={snapshot.weather_cells}
               simTimeSec={snapshot.sim_time_sec}
               selectedFlightId={selectedFlightId}
-              ltcdFlightId={ltcdFlightId}
+              ltcdFlightId={hoveredLtcdFlightId || ltcdFlightId}
               hoveredRequest={hoveredRequest}
               whatIfClearance={whatIfClearance}
+              focusTrigger={focusTrigger}
               onSelectFlight={setSelectedFlightId}
               onSelectFix={(ident) => setPrefillFix(ident)}
               ptlMinutes={ptlMinutes}

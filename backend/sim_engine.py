@@ -91,6 +91,8 @@ class SimEngine:
         self._active_violation_pairs: set[Tuple[str, str]] = set()
         self._active_sua_violations: set[str] = set()
         self._next_req_time: float = 45.0
+        self._next_failure_check: float = 90.0
+        self._failures_triggered: int = 0
 
         # Wind
         if realism.aloft_wind:
@@ -262,6 +264,11 @@ class SimEngine:
             self._next_req_time = self.sim_time_sec + self.rng.uniform(75.0, 130.0)
             self._maybe_spawn_pilot_request()
 
+        # Rare individual aircraft failure (e.g. GNSS / FMS nav loss)
+        if self.sim_time_sec >= self._next_failure_check:
+            self._next_failure_check = self.sim_time_sec + 60.0
+            self._maybe_trigger_aircraft_failure()
+
         # Separation & STCA/MTCD
         self._check_separation_and_conflicts()
         recompute_score(self.score, list(self.aircraft.values()))
@@ -277,7 +284,9 @@ class SimEngine:
         perf = get_aircraft_perf(ac.ac_type)
 
         # Lateral target heading (no circling: auto-sequence from intermediate DCT fix to exit)
-        if ac.cleared_heading is not None:
+        if ac.gnss_failure:
+            target_hdg = ac.cleared_heading if ac.cleared_heading is not None else ac.heading_deg
+        elif ac.cleared_heading is not None:
             target_hdg = ac.cleared_heading
         elif ac.cleared_direct_fix and ac.cleared_direct_fix in self.fix_lookup:
             fx = self.fix_lookup[ac.cleared_direct_fix]
@@ -421,6 +430,31 @@ class SimEngine:
             )
         self.pilot_requests.append(req)
         self.comms.log(self.sim_time_sec, f"PILOT REQ <- {ac.callsign}: {req.summary}")
+
+    def _maybe_trigger_aircraft_failure(self) -> None:
+        """Rarely trigger an individual aircraft failure (e.g., GNSS/FMS loss)."""
+        if self._failures_triggered >= 2:
+            return
+        # ~12% chance per minute check after t=90s -> rare event
+        if self.rng.random() > 0.12:
+            return
+        candidates = [
+            a for a in self.aircraft.values()
+            if a.control_state == ControlState.CONTROLLED and not a.gnss_failure
+        ]
+        if not candidates:
+            return
+        ac = self.rng.choice(candidates)
+        ac.gnss_failure = True
+        ac.failure_type = "GNSS_FAIL"
+        ac.cleared_direct_fix = None
+        if ac.cleared_heading is None:
+            ac.cleared_heading = ac.heading_deg
+        self._failures_triggered += 1
+        self.comms.log(
+            self.sim_time_sec,
+            f"PAN-PAN {ac.callsign}: GNSS/FMS FAILURE — UNABLE WAYPOINTS, VECTOR VIA HEADING!",
+        )
 
     def _check_separation_and_conflicts(self) -> None:
         active = [
